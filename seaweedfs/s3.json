@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "drive-api",
+      "credentials": [{ "accessKey": "drive", "secretKey": "drive-local-s3" }],
+      "actions": ["Read", "Write", "List", "Tagging", "Admin"]
+    }
+  ]
+}

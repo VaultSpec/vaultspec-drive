@@ -15,8 +15,10 @@ one place can be passed off in another.
 
 ## What the server sees
 
-The tree's shape (which node is inside which), node ids, encrypted sizes, times, who a node is shared with, and
-link ids. It never sees names, file types, sizes before encryption, content, thumbnails or any key.
+The tree's shape (which node is inside which), node ids, encrypted sizes, times, the SHA-256 of each encrypted
+chunk, who a node is shared with, and link ids. It never sees names, file types, sizes before encryption, content,
+thumbnails or any key. (A chunk's hash says nothing about its content: every chunk is sealed with a fresh random
+nonce.)
 
 ## Keys
 
@@ -46,6 +48,10 @@ label `vsd:v1:meta:<nodeId>`. `size` is the size before encryption; `modified` i
 - **Revision signature:** the author signs `"vsd:v1:revision:<fileId>:<revisionId>:" || SHA-256(manifest JSON bytes)`
   with their address keys. Readers verify it against the author's published keys (the Mail directory), so in a
   shared folder everyone can see who wrote each version.
+- **Storing chunks:** each chunk is stored under its number and the base64url SHA-256 of its blob, and every attempt
+  at sending a chunk is a separate object. When a version is committed the device lists the hash of each chunk (the
+  same hashes as in the manifest), and the server checks that each of those objects is there at its exact size, then
+  deletes any other copies. So a late copy from a dropped connection can never replace the chunk the device signed.
 - **Thumbnail** (made on the device): sealed with the content key, label `vsd:v1:thumbnail:<fileId>:<revisionId>`.
 
 ## Sharing with a VaultSpec address

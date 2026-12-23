@@ -1,0 +1,50 @@
+# VaultSpec Drive, local stack. Nothing here is for production: passwords are fixed local values.
+#   make up      start everything        make test   API tests against the stack
+#   make down    stop (data kept)        make reset  stop and wipe data
+#
+# Ports on this Mac: Drive API 8098, Postgres 5435, S3 8334
+
+name: vaultspec-drive
+
+volumes:
+  postgres: {}
+  s3: {}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: drive, POSTGRES_PASSWORD: drive-local, POSTGRES_DB: drive }
+    volumes: [postgres:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5435:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U drive"], interval: 3s, retries: 20 }
+
+  s3:
+    # Stands in for S3: SeaweedFS's S3 gateway. Encrypted chunks only.
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-ip.bind=0.0.0.0"]
+    volumes:
+      - s3:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    ports: ["127.0.0.1:8334:8333"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9333/cluster/status"], interval: 3s, retries: 30 }
+
+  api:
+    build: ./server
+    environment:
+      DATABASE_URL: postgres://drive:drive-local@postgres:5432/drive
+      S3_ENDPOINT: http://s3:8333
+      # Signed upload and download URLs are used by devices, which reach the S3 stand-in on this Mac's port
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:8334
+      S3_REGION: us-east-1
+      S3_BUCKET: vaultspec-drive
+      S3_ACCESS_KEY: drive
+      S3_SECRET_KEY: drive-local-s3
+      CLOUD_API_URL: ${CLOUD_API_URL:-http://host.docker.internal:8095}
+      INTERNAL_TOKEN: drive-local-internal
+      PORT: "8098"
+    ports: ["127.0.0.1:8098:8098"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      s3: { condition: service_healthy }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8098/health"], interval: 3s, retries: 30 }
