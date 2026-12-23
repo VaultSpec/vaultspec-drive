@@ -18,6 +18,22 @@ const env = z.object({
   /** The free plan's storage, shared with Mail. Paid plans set a per-account limit (D4). */
   FREE_BYTES: z.coerce.number().default(5 * GiB),
   MAX_FILE_BYTES: z.coerce.number().default(100 * GiB),
+  /** The largest single file on the free plan */
+  FREE_MAX_FILE_BYTES: z.coerce.number().default(2 * GiB),
+  /** How long Mail keeps receiving after the pool fills; then new mail is bounced until there's space */
+  MAIL_GRACE_DAYS: z.coerce.number().default(14),
+  /** Plans can be bought (D4). Off until every product is built; support can still set an account's plan. */
+  PLANS_ENABLED: z.stringbool().default(false),
+  CASHFREE_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+  CASHFREE_CLIENT_ID: z.string().default(''),
+  CASHFREE_CLIENT_SECRET: z.string().default(''),
+  /** Signs Cashfree's webhooks; Cashfree uses the client secret unless a separate one is set */
+  CASHFREE_WEBHOOK_SECRET: z.string().default(''),
+  /** {"500gb": {"month": {"INR": {"id": "<Cashfree plan id>", "amount": 14900}}, ...}}, amounts in paise or cents. Made by scripts/cashfree-plans.ts. */
+  CASHFREE_PLANS: z.string().default('{}'),
+  /** Where people reach this API (the payment page lives here, never inside the web app) */
+  PUBLIC_URL: z.string().default('http://localhost:8098'),
+  WEB_APP_URL: z.string().default('http://localhost:5191'),
   /** Older versions kept per file; the oldest beyond this are deleted when a new one is saved. */
   MAX_REVISIONS: z.coerce.number().int().min(1).default(25),
   TRASH_DAYS: z.coerce.number().default(30),

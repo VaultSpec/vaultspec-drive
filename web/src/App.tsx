@@ -6,6 +6,7 @@ import { VersionsDialog } from './ui/Versions'
 import { Sidebar, type View } from './ui/Sidebar'
 import { FileIcon, Thumb, bytes, when } from './ui/bits'
 import { ShareDialog } from './ui/Share'
+import { PlansDialog } from './ui/Plans'
 import { Preview } from './ui/Preview'
 import { Uploads, useUploads } from './ui/Uploads'
 import { Dialog, MoveDialog } from './ui/Dialogs'
@@ -25,6 +26,10 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null)
   const [sharing, setSharing] = useState<string | null>(null)
+  // Plans can be bought only once VaultSpec switches them on; the limits apply either way
+  const [plansOn, setPlansOn] = useState(false)
+  const [plansOpen, setPlansOpen] = useState(false)
+  useEffect(() => { backend.billing?.load().then((b) => setPlansOn(b.enabled), () => {}) }, [backend])
   const [previewing, setPreviewing] = useState<string | null>(null)
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null)
   const [moving, setMoving] = useState<string[] | null>(null)
@@ -133,16 +138,21 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
     if (items.length) uploads.add(items, folder ?? ROOT)
   }
   const used = usage.drive + usage.reserved
+  const stored = usage.drive + usage.mail
+  const fill = usage.limit ? stored / usage.limit : 0
+  const planName = PLAN_NAMES[usage.plan ?? 'free'] ?? 'Free'
+  const openPlans = plansOn ? () => setPlansOpen(true) : undefined
 
   return (
     <div className={`shell${drawer ? ' drawer' : ''}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') && !inTrash && canAdd) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false) }} onDrop={onDrop}>
-      <Sidebar view={view} go={go} used={used} mail={usage.mail} total={usage.limit} theme={theme} setTheme={setTheme} live={backend.live} me={backend.me} onSignOut={onSignOut}
+      <Sidebar view={view} go={go} used={used} mail={usage.mail} total={usage.limit} plan={planName} onPlans={openPlans} theme={theme} setTheme={setTheme} live={backend.live} me={backend.me} onSignOut={onSignOut}
         onNew={(r) => setNewMenu({ x: r.left, y: r.bottom + 6 })} counts={{ shared: live.filter((n) => n.from).length, trash: nodes.filter((n) => n.trashed).length }} />
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
 
       <main className="main">
+        {fill >= 0.8 && <StorageBar fill={fill} bouncesFrom={usage.mailBouncesFrom ?? null} onPlans={openPlans} />}
         {!backend.live && <div className="sample-bar"><span className="tag">Sample files</span> A preview with made-up files. Files you add are encrypted in this tab and stay in this tab; nothing is uploaded.</div>}
         <header className="head">
           <div className="head-row">
@@ -325,6 +335,7 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
         </Dialog>
       )}
 
+      {plansOpen && backend.billing && <PlansDialog biller={backend.billing} freeBytes={FREE_PLAN_BYTES} onClose={() => setPlansOpen(false)} />}
       {sharing && byId.get(sharing) && backend.sharing && <ShareDialog node={byId.get(sharing)!} sharer={backend.sharing} live={backend.live} onClose={() => setSharing(null)}
         onCopied={() => setToast({ text: 'Link copied. The key is the part after #, so keep the whole link together.' })} />}
 
@@ -410,4 +421,23 @@ export function Popover({ x, y, onClose, label, children }: { x: number; y: numb
   }, [onClose])
   const left = Math.max(8, Math.min(x, innerWidth - 236)), top = Math.min(y, innerHeight - 320)
   return <div ref={ref} role="menu" aria-label={label} className="menu" style={{ left, top, width: 228 }}>{children}</div>
+}
+
+const PLAN_NAMES: Record<string, string> = { free: 'Free', '500gb': '500 GB', '1tb': '1 TB', '2tb': '2 TB' }
+const FREE_PLAN_BYTES = 5 * 1024 ** 3
+
+/** At 80% and when full: what stops, what doesn't, and for Mail, from when */
+function StorageBar({ fill, bouncesFrom, onPlans }: { fill: number; bouncesFrom: string | null; onPlans?: () => void }) {
+  const full = fill >= 1
+  const when = bouncesFrom && new Date(bouncesFrom) > new Date() ? new Date(bouncesFrom).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : null
+  return (
+    <div className={`storage-bar${full ? ' full' : ''}`} role={full ? 'alert' : 'status'}>
+      <span className="grow">
+        {full
+          ? <><b>Storage is full.</b> New uploads and versions are paused; your files stay readable. {bouncesFrom ? (when ? `Mail keeps receiving until ${when}, then bounces new messages.` : 'Mail is bouncing new messages.') : ''} Free space by emptying Trash or deleting older versions{onPlans ? ', or get more storage' : ''}.</>
+          : <><b>Storage is {Math.floor(fill * 100)}% full.</b> When it’s full, new uploads and versions stop, and Mail bounces new messages 14 days later.</>}
+      </span>
+      {onPlans && <button className="btn btn-sm btn-secondary" onClick={onPlans}>Get more storage</button>}
+    </div>
+  )
 }

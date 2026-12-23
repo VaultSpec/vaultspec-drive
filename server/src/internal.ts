@@ -4,10 +4,13 @@ import type { Deps } from './app.ts'
 import { internal } from './auth.ts'
 import { drainGarbage, dropRevisions } from './purge.ts'
 import { userPrefix } from './storage.ts'
-import { lockAccount, measure } from './usage.ts'
+import { settle } from './billing.ts'
+import { isPlan, PLAN_IDS } from './plans.ts'
+import type { Cashfree } from './cashfree.ts'
+import { lockAccount, mailAccepts, measure } from './usage.ts'
 import { id, tx } from './util.ts'
 
-export function internalRoutes(app: FastifyInstance, deps: Deps) {
+export function internalRoutes(app: FastifyInstance, deps: Deps, cashfree: Cashfree) {
   const only = internal(deps.config.INTERNAL_TOKEN)
 
   // Mail reports how much it stores for an account (its encrypted messages), so both count in one number.
@@ -21,8 +24,23 @@ export function internalRoutes(app: FastifyInstance, deps: Deps) {
     return measure(deps.db, deps.config, userId)
   })
 
+  // Mail asks this at RCPT time (cached briefly): mailAccepts is false once the pool has been full past the grace period
   app.get('/internal/usage/:userId', { preHandler: only }, async (request) => {
     const { userId } = z.object({ userId: id }).parse(request.params)
+    const usage = await measure(deps.db, deps.config, userId)
+    return { ...usage, mailAccepts: mailAccepts(usage) }
+  })
+
+  // VaultSpec support sets an account's plan (null goes back to what billing gives it). It changes the limit for
+  // Drive and Mail at once, since both read it from here.
+  app.put('/internal/accounts/:userId/plan', { preHandler: only }, async (request) => {
+    const { userId } = z.object({ userId: id }).parse(request.params)
+    const { plan } = z.object({ plan: z.enum(PLAN_IDS).nullable() }).strict().parse(request.body)
+    await tx(deps.db, async (q) => {
+      await lockAccount(q, userId)
+      await q.query('UPDATE storage_accounts SET plan_override = $2 WHERE user_id = $1', [userId, isPlan(plan) ? plan : null])
+    })
+    if (plan === null) await settle(deps, cashfree, userId)
     return measure(deps.db, deps.config, userId)
   })
 

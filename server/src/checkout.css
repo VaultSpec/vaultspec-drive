@@ -1,0 +1,24 @@
+:root { color-scheme: light dark; --bg: #f6f6f8; --card: #fff; --text: #131a2e; --muted: #5b6478; --line: #e4e4e8; --bad: #d93036; --accent: #0e8f86 }
+@media (prefers-color-scheme: dark) { :root { --bg: #0b0b0c; --card: #1b1b1e; --text: #f5f5f7; --muted: #9a9aa3; --line: #29292d; --bad: #ff5a5f } }
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif }
+main { width: 100%; max-width: 440px; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 24px }
+.brand { margin: 0 0 6px; font-weight: 700; font-size: 14px; color: var(--muted) }
+h1 { margin: 0 0 20px; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere }
+dl { margin: 0; display: grid; gap: 8px }
+dl div { display: flex; gap: 12px }
+dt { flex: none; width: 112px; color: var(--muted) }
+dd { margin: 0; overflow-wrap: anywhere }
+.small { font-size: 14px; color: var(--muted); margin-bottom: 0 }
+.bad { color: var(--bad) }
+a { color: inherit }
+.button { display: block; width: 100%; margin-top: 12px; padding: 13px 20px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: 600 16px/1.4 system-ui, sans-serif; text-align: center; text-decoration: none; cursor: pointer }
+.button:disabled { opacity: .5 }
+.button[hidden] { display: none }
+.button:focus-visible { outline: 3px solid #45d7bd; outline-offset: 2px }
+.quiet { background: none; border: 1px solid var(--line); color: var(--text) }
+form { display: grid; gap: 6px; margin-top: 8px }
+label { font-weight: 600; font-size: 14px }
+input { font: 16px/1.4 system-ui, sans-serif; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text) }
+input:focus-visible { outline: 3px solid #45d7bd; outline-offset: 1px }
+#message { margin: 4px 0 0 }

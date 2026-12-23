@@ -1,7 +1,7 @@
 // Your drive on this device: the drive key, the decrypted tree (names exist only here), and every upload and download,
 // encrypted and decrypted in a worker. The server only ever sees sealed keys, sealed names and encrypted chunks.
 import type { Session, SignedIn } from '../account'
-import type { Backend, LinkOptions, Sharer, Usage, Version } from '../backend'
+import type { Backend, Biller, Billing, LinkOptions, Sharer, Usage, Version } from '../backend'
 import { addressKeyMessage, addressPrivateKeysLabel } from '../crypto/address'
 import {
   CHUNK_SIZE, contentKey, keyForEpoch, linkKey, linkPasswordKey, linkUrl, newKey, newLinkSecret, openLinkOwner, openManifest, openMeta,
@@ -67,6 +67,21 @@ export class LiveDrive implements Backend {
   private incoming = new Map<string, SharedRoot>()
   private theirs = new Set<string>()
   private rekeying = false
+  readonly billing: Biller = {
+    load: () => this.drive.json<Billing>('GET', '/v1/billing'),
+    choose: async (plan, cycle, currency) => {
+      const out = await this.drive.json<{ payUrl: string } | Billing>('POST', '/v1/billing/subscribe', { plan, cycle, currency })
+      if (!('payUrl' in out)) this.gotBilling(out)
+      return out
+    },
+    cancel: async () => this.gotBilling(await this.drive.json<Billing>('POST', '/v1/billing/cancel')),
+    refresh: async () => this.gotBilling(await this.drive.json<Billing>('POST', '/v1/billing/refresh')),
+  }
+  /** A billing answer carries the usage too: the limit may have changed */
+  private gotBilling(b: Billing & { usage?: Usage }) {
+    if (b.usage) { this.use = b.usage; this.emit() }
+    return b
+  }
   readonly sharing: Sharer = {
     shareWith: (id, address, role) => this.shareWith(id, address, role),
     setRole: (id, address, role) => this.setRole(id, address, role),

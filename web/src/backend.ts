@@ -1,7 +1,43 @@
 // What the Drive screens need from where files live: the sample files in this tab, or your drive on the server.
 import type { Node, Person } from './data'
 
-export interface Usage { drive: number; mail: number; reserved: number; limit: number }
+export interface Usage {
+  drive: number; mail: number; reserved: number; limit: number
+  /** free, 500gb, 1tb, 2tb */
+  plan?: string
+  /** The largest single file the plan allows */
+  maxFile?: number
+  /** When the shared pool filled, and from when Mail bounces new mail if it stays full */
+  fullSince?: string | null
+  mailBouncesFrom?: string | null
+}
+
+export type Cycle = 'month' | 'year'
+export type Currency = 'INR' | 'USD'
+export interface PlanOffer { id: string; name: string; bytes: number; price: Partial<Record<Currency, Partial<Record<Cycle, number>>>> }
+export interface PlanSubscription {
+  id: string; plan: string; name: string; nextPlan: string | null; cycle: Cycle; currency: Currency; status: string
+  startsAt: string | null; paidUntil: string | null
+}
+export interface Billing {
+  /** Plans can be bought (off until VaultSpec switches them on) */
+  enabled: boolean
+  plan: string; name: string
+  setBySupport: boolean
+  plans: PlanOffer[]
+  /** The plan being paid for */
+  subscription: PlanSubscription | null
+  /** A cancelled plan that's kept until its paid time ends */
+  ending: PlanSubscription | null
+}
+/** Storage plans. Paying happens on a VaultSpec page on the API's own address, never inside this app. */
+export interface Biller {
+  load(): Promise<Billing>
+  /** A new plan returns the payment page; a change to the plan being paid for returns the new state */
+  choose(plan: string, cycle: Cycle, currency: Currency): Promise<{ payUrl: string } | Billing>
+  cancel(): Promise<Billing>
+  refresh(): Promise<Billing>
+}
 export interface Version { id: string; size: number; author: string | null; committedAt: string; current: boolean }
 
 export interface Backend {
@@ -38,6 +74,8 @@ export interface Backend {
   signOut?(): Promise<void>
   /** Sharing with people and by link (owner only). */
   sharing?: Sharer
+  /** Storage plans (your real drive only) */
+  billing?: Biller
 }
 
 export interface LinkOptions { password?: string; expiresAt?: string | null; maxDownloads?: number | null }

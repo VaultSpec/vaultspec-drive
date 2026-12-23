@@ -4,13 +4,15 @@ import type { CloudAccounts } from './cloud.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import { HttpError } from './errors.ts'
+import { billingRoutes } from './billing.ts'
 import { fileRoutes } from './files.ts'
 import { sharingRoutes } from './sharing.ts'
 import { internalRoutes } from './internal.ts'
+import { Cashfree } from './cashfree.ts'
 import type { Storage } from './storage.ts'
 import { treeRoutes } from './tree.ts'
 
-export interface Deps { config: Config; db: Db; storage: Storage; cloud: CloudAccounts }
+export interface Deps { config: Config; db: Db; storage: Storage; cloud: CloudAccounts; cashfree?: Cashfree }
 
 export function buildApp(deps: Deps) {
   // trustProxy: only the proxy on the same host reaches the API. File content never passes through here (signed
@@ -39,6 +41,8 @@ export function buildApp(deps: Deps) {
   treeRoutes(app, deps)
   fileRoutes(app, deps)
   sharingRoutes(app, deps)
-  internalRoutes(app, deps)
+  const cashfree = deps.cashfree ?? new Cashfree(deps.config)
+  billingRoutes(app, deps, cashfree)
+  internalRoutes(app, deps, cashfree)
   return app
 }

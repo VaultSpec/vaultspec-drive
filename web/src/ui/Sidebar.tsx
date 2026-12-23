@@ -6,8 +6,12 @@ export type View =
   | { kind: 'files'; folder: string }
   | { kind: 'recent' } | { kind: 'starred' } | { kind: 'shared' } | { kind: 'links' } | { kind: 'trash' }
 
-export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, counts, live, me, onSignOut }: {
+export function Sidebar({ view, go, used, mail, total, plan, onPlans, theme, setTheme, onNew, counts, live, me, onSignOut }: {
   view: View; go: (v: View) => void; used: number; mail: number; total: number; live: boolean; me: Person; onSignOut?: () => void
+  /** The plan's name, e.g. Free or 1 TB */
+  plan: string
+  /** Opens the plans (only when they can be bought) */
+  onPlans?: () => void
   theme: 'system' | 'light' | 'dark'; setTheme: (t: 'system' | 'light' | 'dark') => void
   onNew: (r: DOMRect) => void; counts: { shared: number; trash: number }
 }) {
@@ -43,7 +47,8 @@ export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, c
             <span className="m-mail" style={{ width: `${Math.min(100 - (used / total) * 100, (mail / total) * 100)}%` }} />
           </div>
           <div className="legend"><span><i className="m-drive" />Drive {bytes(used)}</span><span><i className="m-mail" />Mail {bytes(mail)}</span></div>
-          <p className="faint">{total ? 'Free plan. Drive and Mail share one storage pool.' : ''}</p>
+          <p className="faint">{total ? `${plan} plan. Drive and Mail share one storage pool.` : ''}</p>
+          {onPlans && <button className="btn btn-sm btn-secondary plans-btn" onClick={onPlans}>{level ? 'Get more storage' : 'Storage plans'}</button>}
         </div>
         <div className="addr">
           <span className="avatar" style={{ background: '#3b6ea5' }}>{initials(me.name)}</span>

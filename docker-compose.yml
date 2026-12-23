@@ -42,6 +42,14 @@ services:
       CLOUD_API_URL: ${CLOUD_API_URL:-http://host.docker.internal:8095}
       INTERNAL_TOKEN: drive-local-internal
       PORT: "8098"
+      # Storage plans (D4): set in .env (not committed), with Cashfree sandbox keys only
+      PLANS_ENABLED: ${PLANS_ENABLED:-false}
+      CASHFREE_ENV: sandbox
+      CASHFREE_CLIENT_ID: ${CASHFREE_CLIENT_ID:-}
+      CASHFREE_CLIENT_SECRET: ${CASHFREE_CLIENT_SECRET:-}
+      CASHFREE_PLANS: ${CASHFREE_PLANS:-}
+      PUBLIC_URL: http://localhost:8098
+      WEB_APP_URL: http://localhost:5191
     ports: ["127.0.0.1:8098:8098"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:

@@ -4,6 +4,7 @@ import type { CloudAccount, CloudAccounts } from '../src/cloud.ts'
 import { loadConfig, type Config } from '../src/config.ts'
 import { connect, migrate } from '../src/db.ts'
 import { HttpError } from '../src/errors.ts'
+import { Cashfree } from '../src/cashfree.ts'
 import { Storage } from '../src/storage.ts'
 
 // The local stack (make up): its Postgres on 5435 and S3 stand-in on 8334. Tests use their own database and bucket.
@@ -37,7 +38,7 @@ export class FakeCloud implements CloudAccounts {
 }
 
 /** A fresh database and bucket, and the API listening on a real port (devices talk HTTP to it and to S3). */
-export async function setup(over: Record<string, string> = {}) {
+export async function setup(over: Record<string, string> = {}, fetcher?: typeof fetch) {
   const config = testConfig(over)
   const admin = new pg.Client({ connectionString: ADMIN_URL })
   await admin.connect()
@@ -50,7 +51,7 @@ export async function setup(over: Record<string, string> = {}) {
   await storage.ensureBucket()
   await storage.deletePrefix('u/')
   const cloud = new FakeCloud()
-  const deps = { config, db, storage, cloud }
+  const deps = { config, db, storage, cloud, cashfree: new Cashfree(config, fetcher) }
   const app = buildApp(deps)
   const url = await app.listen({ host: '127.0.0.1', port: 0 })
   return { app, url, deps, db, storage, cloud, config, close: async () => { await app.close(); await db.end() } }

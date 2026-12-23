@@ -49,7 +49,8 @@ export function fileRoutes(app: FastifyInstance, deps: Deps) {
       keyEpoch: epochField.optional(),
     }).strict().refine((b) => (b.newFile === undefined) !== (b.keyEpoch === undefined), 'a new file has newFile; a new version has keyEpoch').parse(request.body)
     if (!chunkSizes(body.size, body.chunkCount)) throw new HttpError(400, 'bad_layout', "Those sizes don't match 4 MiB chunks.")
-    if (body.size - body.chunkCount * 29 > deps.config.MAX_FILE_BYTES) throw new HttpError(413, 'file_too_big', 'That file is bigger than Drive allows.')
+    const plainSize = body.size - body.chunkCount * 29
+    if (plainSize > deps.config.MAX_FILE_BYTES) throw new HttpError(413, 'file_too_big', 'That file is bigger than Drive allows.')
     const account = request.account!
 
     const started = await tx(deps.db, async (q) => {
@@ -72,6 +73,11 @@ export function fileRoutes(app: FastifyInstance, deps: Deps) {
       }
       await lockAccount(q, ownerId)
       const usage = await measure(q, deps.config, ownerId)
+      if (plainSize > usage.maxFile) {
+        throw new HttpError(413, 'file_too_big', ownerId === account.id
+          ? `Files on the free plan can be up to ${Math.round(usage.maxFile / 1024 ** 3)} GB.`
+          : "That file is bigger than the owner's plan allows.", { maxFile: usage.maxFile })
+      }
       const needs = body.size + (body.newFile ? JSON.stringify(body.newFile).length : 0)
       if (usage.used + needs > usage.limit) {
         if (ownerId !== account.id) throw new HttpError(413, 'owner_storage_full', "The owner's storage is full.", { needs })

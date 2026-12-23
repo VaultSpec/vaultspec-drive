@@ -17,6 +17,11 @@ export function useUploads(backend: Backend): UploadState {
     setItems((all) => [...all.filter((i) => i.state !== 'done'), ...fresh.map((x) => x.item)])
     for (const { file, path, item } of fresh) {
       queue.current = queue.current.then(async () => {
+        const maxFile = backend.usage().maxFile
+        if (maxFile && file.size > maxFile) {
+          set(item.id, { state: 'error', problem: `Files on the ${backend.usage().plan === 'free' ? 'free plan' : 'your plan'} can be up to ${bytes(maxFile)}.` })
+          return
+        }
         if (file.size > backend.free()) {
           set(item.id, { state: 'error', problem: `Not enough storage: needs ${bytes(file.size)}, ${bytes(backend.free())} left.` })
           return
