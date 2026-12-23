@@ -252,6 +252,15 @@ ${row.email ? `<div><dt>Account</dt><dd>${esc(row.email)}</dd></div>` : ''}</dl>
     return { sessionId: s.sessionId, mode: cashfree.mode }
   })
 
+  // Cashfree comes back with a form POST: send it on to the page itself, so a reload doesn't post again
+  app.register(async (scope) => {
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, _body, done) => done(null, {}))
+    scope.post('/pay/:id/:token/done', async (request, reply) => {
+      const { id, token } = params(request)
+      return reply.redirect(`/pay/${encodeURIComponent(id)}/${encodeURIComponent(token)}/done`, 303)
+    })
+  })
+
   // Back from Cashfree's checkout. Coming back proves nothing; where it stands is what Cashfree says when asked.
   app.get('/pay/:id/:token/done', async (request, reply) => {
     const { id, token } = params(request)

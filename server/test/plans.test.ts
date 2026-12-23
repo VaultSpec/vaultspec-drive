@@ -152,6 +152,10 @@ describe('buying a plan (Cashfree stand-in)', () => {
     expect((await u.c.call('GET', '/v1/usage')).plan).toBe('free')
     cf.approve(p.id)
     expect(await p.done()).toContain('Your 500 GB plan is active')
+    // Cashfree comes back with a form POST
+    const back = await fetch(p.local + '/done', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'cf_subReferenceId=1', redirect: 'manual' })
+    expect(back.status).toBe(303)
+    expect(back.headers.get('location')).toBe(new URL(p.local).pathname + '/done')
     expect(await u.c.call('GET', '/v1/usage')).toMatchObject({ plan: '500gb', limit: 500 * GiB })
     expect(await (await fetch(p.local)).text()).toContain('already approved')
 

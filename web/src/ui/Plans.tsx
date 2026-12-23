@@ -40,6 +40,9 @@ export function PlansDialog({ biller, freeBytes, onClose }: { biller: Biller; fr
     return () => document.removeEventListener('visibilitychange', back)
   }, [paying, biller])
 
+  // Paid: nothing left to finish in the other tab
+  useEffect(() => { if (b?.subscription) setPaying(false) }, [b?.subscription])
+
   const sub = b?.subscription ?? null
   const currencies = (['INR', 'USD'] as const).filter((c) => b?.plans.some((p) => p.price[c]))
   const priceOf = (p: PlanOffer) => p.price[currency]?.[cycle]
