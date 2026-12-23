@@ -3,7 +3,8 @@
 Post-quantum encrypted file storage on your VaultSpec account. Files, names and thumbnails are encrypted on your
 device before upload; sharing goes to a person's VaultSpec address key, and public links keep their key after the `#`.
 
-Status: **D1, the Drive API, done** (D0 design and spec approved). See [PLAN.md](PLAN.md) for the phases.
+Status: the Drive API, the web app, sharing and storage plans are built and tested locally; the Android app and the
+desktop sync app are in progress.
 
 - [spec/drive.md](spec/drive.md): the Drive encryption format (vsd v1), with test vectors in
   [spec/vsd-vectors.json](spec/vsd-vectors.json).

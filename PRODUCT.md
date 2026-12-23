@@ -6,7 +6,7 @@
 
 adaptive
 
-Web first (drive.vaultspec.me), then Android, iPhone, Mac, Windows and Linux. Phases in PLAN.md.
+Web first (drive.vaultspec.me), then Android, iPhone, Mac, Windows and Linux.
 
 ## Users
 
