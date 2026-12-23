@@ -1,55 +1,39 @@
 import { useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronDown, Lock, X } from 'lucide-react'
-import { CHUNK_SIZE, encryptChunk, newKey, contentKey } from '../crypto/vsd'
-import type { Node } from '../data'
+import type { Backend } from '../backend'
 import { bytes } from './bits'
 
 interface Item { id: string; name: string; size: number; done: number; state: 'waiting' | 'encrypting' | 'done' | 'error'; chunks: number; problem?: string }
-export interface UploadState { items: Item[]; add: (files: File[], parent: string) => void; clear: () => void }
+export interface UploadState { items: Item[]; add: (files: { file: File; path: string[] }[], parent: string) => void; clear: () => void; live: boolean }
 
-/**
- * Uploads in the prototype: each file really is encrypted here, chunk by chunk, with the Drive format (a new file key,
- * a content key per revision, 4 MiB chunks). The ciphertext is then dropped: nothing is sent anywhere.
- */
-export function useUploads(onDone: (n: Node) => void, free: number): UploadState {
+/** One file at a time, each encrypted on this device and sent in chunks (several chunks in flight). */
+export function useUploads(backend: Backend): UploadState {
   const [items, setItems] = useState<Item[]>([])
   const queue = useRef<Promise<void>>(Promise.resolve())
-  const left = useRef(free)
-  left.current = free
-  const set = (id: string, p: Partial<Item>) => setItems((all) => all.map((i) => i.id === id ? { ...i, ...p } : i))
+  const set = (id: string, p: Partial<Item>) => setItems((all) => all.map((i) => (i.id === id ? { ...i, ...p } : i)))
 
-  const add = (files: File[], parent: string) => {
-    const fresh = files.map((f) => ({ f, item: { id: crypto.randomUUID(), name: f.name, size: f.size, done: 0, state: 'waiting' as const, chunks: Math.max(1, Math.ceil(f.size / CHUNK_SIZE)) } }))
+  const add = (files: { file: File; path: string[] }[], parent: string) => {
+    const fresh = files.map((f) => ({ ...f, item: { id: crypto.randomUUID(), name: [...f.path, f.file.name].join('/'), size: f.file.size, done: 0, state: 'waiting' as const, chunks: 0 } }))
     setItems((all) => [...all.filter((i) => i.state !== 'done'), ...fresh.map((x) => x.item)])
-    for (const { f, item } of fresh) {
+    for (const { file, path, item } of fresh) {
       queue.current = queue.current.then(async () => {
-        if (f.size > left.current) {
-          set(item.id, { state: 'error', problem: `Not enough storage: needs ${bytes(f.size)}, ${bytes(Math.max(0, left.current))} left.` })
+        if (file.size > backend.free()) {
+          set(item.id, { state: 'error', problem: `Not enough storage: needs ${bytes(file.size)}, ${bytes(backend.free())} left.` })
           return
         }
         set(item.id, { state: 'encrypting' })
         try {
-          const fileKey = newKey(), rev = crypto.randomUUID()
-          const key = contentKey(fileKey, item.id, rev)
-          for (let i = 0; i < item.chunks; i++) {
-            const part = new Uint8Array(await f.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).arrayBuffer())
-            await encryptChunk(key, part, item.id, rev, i, i === item.chunks - 1)
-            // Stand-in for sending the chunk, so progress is visible on small files
-            await new Promise((r) => setTimeout(r, 120))
-            set(item.id, { done: Math.min(f.size, (i + 1) * CHUNK_SIZE) })
-          }
-          fileKey.fill(0)
-          left.current -= f.size
-          set(item.id, { state: 'done', done: f.size })
-          onDone({ id: item.id, parent, kind: 'file', name: f.name, type: f.type || 'application/octet-stream', size: f.size,
-            modified: new Date().toISOString(), blob: f, chunks: item.chunks })
-        } catch {
-          set(item.id, { state: 'error', problem: 'Couldn’t encrypt this file.' })
+          const into = path.length ? await backend.ensureFolders(parent, path) : parent
+          const chunks = await backend.upload(file, into, (done) => set(item.id, { done }))
+          set(item.id, { state: 'done', done: file.size, chunks })
+        } catch (e) {
+          const err = e as { code?: string; message?: string }
+          set(item.id, { state: 'error', problem: err.code === 'storage_full' ? 'Not enough storage for this file.' : err.message || 'Couldn’t add this file.' })
         }
       })
     }
   }
-  return { items, add, clear: () => setItems((all) => all.filter((i) => i.state === 'waiting' || i.state === 'encrypting')) }
+  return { items, add, live: backend.live, clear: () => setItems((all) => all.filter((i) => i.state === 'waiting' || i.state === 'encrypting')) }
 }
 
 export function Uploads({ state }: { state: UploadState }) {
@@ -60,7 +44,7 @@ export function Uploads({ state }: { state: UploadState }) {
   return (
     <section className="tray" aria-label="Uploads" aria-live="polite">
       <div className="tray-h">
-        <b>{busy ? `Encrypting ${busy} ${busy === 1 ? 'file' : 'files'}` : failed ? `${failed} couldn’t be added` : 'Added and encrypted'}</b>
+        <b>{busy ? `${state.live ? 'Uploading' : 'Encrypting'} ${busy} ${busy === 1 ? 'file' : 'files'}` : failed ? `${failed} couldn’t be added` : state.live ? 'Encrypted and uploaded' : 'Added and encrypted'}</b>
         <button className="icon-btn" aria-label={folded ? 'Show uploads' : 'Hide uploads'} aria-expanded={!folded} onClick={() => setFolded(!folded)}><ChevronDown size={16} style={{ rotate: folded ? '180deg' : '0deg' }} /></button>
         {!busy && <button className="icon-btn" aria-label="Close" onClick={state.clear}><X size={16} /></button>}
       </div>
@@ -68,7 +52,7 @@ export function Uploads({ state }: { state: UploadState }) {
         {state.items.map((i) => (
           <li key={i.id}>
             <span className="grow">
-              <span className="truncate">{i.name}</span>
+              <span className="truncate" title={i.name}>{i.name}</span>
               <span className={i.state === 'error' ? 'problem' : 'muted'}>{
                 i.state === 'waiting' ? 'Waiting' :
                 i.state === 'encrypting' ? `${bytes(i.done)} of ${bytes(i.size)} · encrypting on this device` :

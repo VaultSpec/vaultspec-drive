@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, ChevronRight, Download, FolderInput, FolderPlus, Grid2x2, Link2, List, Lock, Menu as MenuIcon, MoreHorizontal, Pencil, RotateCcw, Search, Share2, Star, Trash2, Upload, Users, X } from 'lucide-react'
-import { FREE_BYTES, MAIL_BYTES, ROOT, SAMPLE, type Node } from './data'
+import { AlertCircle, ArrowLeft, Check, ChevronRight, Download, FolderInput, FolderPlus, FolderUp, Grid2x2, History, Link2, List, Lock, Menu as MenuIcon, MoreHorizontal, Pencil, RotateCcw, Search, Share2, Star, Trash2, Upload, Users, X } from 'lucide-react'
+import { inTrash as trashed, type Backend } from './backend'
+import { ROOT, type Node } from './data'
+import { VersionsDialog } from './ui/Versions'
 import { Sidebar, type View } from './ui/Sidebar'
 import { FileIcon, Thumb, bytes, when } from './ui/bits'
 import { ShareDialog } from './ui/Share'
@@ -9,10 +11,12 @@ import { Uploads, useUploads } from './ui/Uploads'
 import { Dialog, MoveDialog } from './ui/Dialogs'
 
 type Sort = 'name' | 'modified' | 'size'
-interface Toast { text: string; undo?: () => void }
+interface Toast { text: string; undo?: () => void; bad?: boolean }
 
-export function App() {
-  const [nodes, setNodes] = useState<Node[]>(SAMPLE)
+export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () => void }) {
+  const [nodes, setNodes] = useState<Node[]>(backend.nodes())
+  const [usage, setUsage] = useState(backend.usage())
+  const [versionsOf, setVersionsOf] = useState<string | null>(null)
   const [view, setView] = useState<View>({ kind: 'files', folder: ROOT })
   const [layout, setLayout] = useState<'list' | 'grid'>('list')
   const [sort, setSort] = useState<Sort>('name')
@@ -30,17 +34,33 @@ export function App() {
   const [dragging, setDragging] = useState(false)
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system')
   const picker = useRef<HTMLInputElement>(null)
+  const folderPicker = useRef<HTMLInputElement>(null)
+
+  useEffect(() => backend.subscribe(() => { setNodes(backend.nodes()); setUsage(backend.usage()) }), [backend])
+  // Changes from your other devices: on coming back to the tab, and every 20 seconds while it's open
+  useEffect(() => {
+    if (!backend.live) return
+    const pull = () => { if (document.visibilityState === 'visible') backend.refresh().catch(() => {}) }
+    const t = setInterval(pull, 20_000)
+    addEventListener('focus', pull)
+    return () => { clearInterval(t); removeEventListener('focus', pull) }
+  }, [backend])
 
   useEffect(() => { if (theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme }, [theme])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) }, [toast])
 
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
-  const live = nodes.filter((n) => !n.trashed)
-  const used = live.filter((n) => n.kind === 'file' && !n.from).reduce((s, n) => s + (n.size ?? 0), 0)
-    + nodes.filter((n) => n.trashed).reduce((s, n) => s + (n.size ?? 0), 0)
+  const live = useMemo(() => nodes.filter((n) => !trashed(n, byId)), [nodes, byId])
   const folder = view.kind === 'files' ? view.folder : null
 
-  const uploads = useUploads((n) => setNodes((all) => [...all, n]), FREE_BYTES - used - MAIL_BYTES)
+  const uploads = useUploads(backend)
+  // Dev only: lets a test script add files the way the folder picker does, and read them back (stripped from builds)
+  if (import.meta.env.DEV) Object.assign(window, { __uploads: uploads, __drive: backend })
+  /** Runs a change; if it fails, says why. */
+  const run = async (work: () => Promise<unknown>, ok?: Toast) => {
+    try { await work(); if (ok) setToast(ok) }
+    catch (e) { setToast({ text: (e as Error).message || 'Something went wrong. Try again.', bad: true }) }
+  }
 
   const path = useMemo(() => {
     const out: Node[] = []
@@ -70,30 +90,27 @@ export function App() {
   }, [view, nodes, live, query, sort])
 
   const go = (v: View) => { setView(v); setSelected(new Set()); setQuery(''); setDrawer(false) }
-  const patch = (ids: string[], f: (n: Node) => Partial<Node>) => setNodes((all) => all.map((n) => ids.includes(n.id) ? { ...n, ...f(n) } : n))
-  const descendants = (id: string): string[] => nodes.filter((n) => n.parent === id).flatMap((n) => [n.id, ...descendants(n.id)])
 
   const open = (n: Node) => {
     if (n.kind === 'folder') { if (n.trashed) return; go({ kind: 'files', folder: n.id }) }
     else setPreviewing(n.id)
   }
   const trash = (ids: string[]) => {
-    const at = new Date().toISOString()
-    patch(ids, () => ({ trashed: at }))
     setSelected(new Set())
-    setToast({ text: ids.length === 1 ? `“${byId.get(ids[0])?.name}” moved to Trash` : `${ids.length} items moved to Trash`, undo: () => patch(ids, () => ({ trashed: null })) })
+    run(() => backend.trash(ids), { text: ids.length === 1 ? `“${byId.get(ids[0])?.name}” moved to Trash` : `${ids.length} items moved to Trash`, undo: () => run(() => backend.restore(ids)) })
   }
-  const restore = (ids: string[]) => { patch(ids, () => ({ trashed: null })); setSelected(new Set()); setToast({ text: ids.length === 1 ? 'Restored' : `${ids.length} items restored` }) }
-  const erase = (ids: string[]) => {
-    const all = new Set(ids.flatMap((id) => [id, ...descendants(id)]))
-    setNodes((list) => list.filter((n) => !all.has(n.id)))
+  const restore = (ids: string[]) => { setSelected(new Set()); run(() => backend.restore(ids), { text: ids.length === 1 ? 'Restored' : `${ids.length} items restored` }) }
+  const erase = (ids: string[], all = false) => {
     setSelected(new Set()); setConfirmErase(null)
-    setToast({ text: ids.length === 1 ? 'Deleted forever' : `${ids.length} items deleted forever` })
+    run(() => (all ? backend.emptyTrash() : backend.erase(ids)), { text: ids.length === 1 ? 'Deleted forever' : `${ids.length} items deleted forever` })
   }
-  const download = (n: Node) => {
-    if (n.blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(n.blob); a.download = n.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
-    else setToast({ text: 'Sample file: nothing to download. Files you upload here can be downloaded.' })
-  }
+  const download = (n: Node) => run(async () => {
+    setToast({ text: `Decrypting “${n.name}”…` })
+    const blob = await backend.open(n.id)
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = n.name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+    setToast(null)
+  })
   const toggle = (id: string) => setSelected((s) => { const t = new Set(s); if (t.has(id)) t.delete(id); else t.add(id); return t })
 
   const inTrash = view.kind === 'trash'
@@ -107,18 +124,23 @@ export function App() {
   const sel = [...selected].filter((id) => byId.has(id))
   const selNodes = sel.map((id) => byId.get(id)!)
 
-  const onDrop = (e: React.DragEvent) => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) uploads.add([...e.dataTransfer.files], folder ?? ROOT) }
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault(); setDragging(false)
+    const items = await dropped(e.dataTransfer)
+    if (items.length) uploads.add(items, folder ?? ROOT)
+  }
+  const used = usage.drive + usage.reserved
 
   return (
     <div className={`shell${drawer ? ' drawer' : ''}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') && !inTrash) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false) }} onDrop={onDrop}>
-      <Sidebar view={view} go={go} used={used} mail={MAIL_BYTES} total={FREE_BYTES} theme={theme} setTheme={setTheme}
+      <Sidebar view={view} go={go} used={used} mail={usage.mail} total={usage.limit} theme={theme} setTheme={setTheme} live={backend.live} me={backend.me} onSignOut={onSignOut}
         onNew={(r) => setNewMenu({ x: r.left, y: r.bottom + 6 })} counts={{ shared: live.filter((n) => n.from).length, trash: nodes.filter((n) => n.trashed).length }} />
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
 
       <main className="main">
-        <div className="sample-bar"><span className="tag">Sample files</span> A preview with made-up files. Files you add are encrypted in this tab and stay in this tab; nothing is uploaded.</div>
+        {!backend.live && <div className="sample-bar"><span className="tag">Sample files</span> A preview with made-up files. Files you add are encrypted in this tab and stay in this tab; nothing is uploaded.</div>}
         <header className="head">
           <div className="head-row">
             <button className="icon-btn drawer-btn" aria-label="Open menu" onClick={() => setDrawer(true)}><MenuIcon size={18} /></button>
@@ -142,7 +164,7 @@ export function App() {
               ? <p className="desc"><Lock size={12} /> Names and contents are encrypted on this device before they leave it.</p>
               : <p className="desc">{titles[view.kind][1]}</p>}
             <div className="grow" />
-            {inTrash && shown.length > 0 && <button className="btn btn-sm btn-secondary" onClick={() => setConfirmErase(shown.map((n) => n.id))}>Empty Trash</button>}
+            {inTrash && shown.length > 0 && <button className="btn btn-sm btn-secondary" onClick={() => setConfirmErase(['*'])}>Empty Trash</button>}
             <select className="input sort" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
               <option value="name">Name</option><option value="modified">Last changed</option><option value="size">Size</option>
             </select>
@@ -162,7 +184,7 @@ export function App() {
               <button className="pill" onClick={() => restore(sel)}><RotateCcw size={15} />Restore</button>
               <button className="pill danger" onClick={() => setConfirmErase(sel)}><Trash2 size={15} />Delete forever</button>
             </> : <>
-              {sel.length === 1 && !selNodes[0].from && <button className="pill" onClick={() => setSharing(sel[0])}><Share2 size={15} />Share</button>}
+              {!backend.live && sel.length === 1 && !selNodes[0].from && <button className="pill" onClick={() => setSharing(sel[0])}><Share2 size={15} />Share</button>}
               {!selNodes.some((n) => n.from) && <button className="pill" onClick={() => setMoving(sel)}><FolderInput size={15} />Move</button>}
               {!selNodes.some((n) => n.from) && <button className="pill" onClick={() => trash(sel)}><Trash2 size={15} />Move to Trash</button>}
             </>}
@@ -202,7 +224,7 @@ export function App() {
             <div className="grid" role="list" aria-label="Files">
               {shown.map((n) => (
                 <div role="listitem" key={n.id} className={`card${selected.has(n.id) ? ' on' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu({ id: n.id, x: e.clientX, y: e.clientY }) }}>
-                  <button className="card-open" onClick={() => open(n)} aria-label={`Open ${n.name}`}><Thumb node={n} /></button>
+                  <button className="card-open" onClick={() => open(n)} aria-label={`Open ${n.name}`}><Thumb node={n} load={backend.thumbnail.bind(backend)} /></button>
                   <div className="card-foot">
                     <input type="checkbox" aria-label={`Select ${n.name}`} checked={selected.has(n.id)} onChange={() => toggle(n.id)} />
                     <span className="truncate grow">{n.name}</span>
@@ -215,11 +237,17 @@ export function App() {
         </div>
       </main>
 
-      <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) uploads.add([...e.target.files], folder ?? ROOT); e.target.value = '' }} />
+      <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) uploads.add([...e.target.files].map((file) => ({ file, path: [] })), folder ?? ROOT); e.target.value = '' }} />
+      {/* A whole folder: each file comes with its path inside it, and the folders are made as needed */}
+      <input ref={folderPicker} type="file" multiple hidden {...{ webkitdirectory: '' }} onChange={(e) => {
+        if (e.target.files?.length) uploads.add([...e.target.files].map((file) => ({ file, path: file.webkitRelativePath.split('/').slice(0, -1) })), folder ?? ROOT)
+        e.target.value = ''
+      }} />
 
       {newMenu && (
         <Popover x={newMenu.x} y={newMenu.y} onClose={() => setNewMenu(null)} label="New">
           <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); picker.current?.click() }}><Upload size={16} />Upload files</button>
+          <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); folderPicker.current?.click() }}><FolderUp size={16} />Upload a folder</button>
           <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); if (view.kind !== 'files') go({ kind: 'files', folder: ROOT }); setNaming({ name: '' }) }}><FolderPlus size={16} />New folder</button>
         </Popover>
       )}
@@ -236,8 +264,9 @@ export function App() {
             </> : <>
               {n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); setPreviewing(n.id) }}>Open</button>}
               {n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); download(n) }}><Download size={16} />Download</button>}
-              {!n.from && <button role="menuitem" className="mi" onClick={() => { close(); setSharing(n.id) }}><Share2 size={16} />Share</button>}
-              <button role="menuitem" className="mi" onClick={() => { close(); patch([n.id], (x) => ({ starred: !x.starred })) }}><Star size={16} />{n.starred ? 'Remove star' : 'Star'}</button>
+              {!backend.live && !n.from && <button role="menuitem" className="mi" onClick={() => { close(); setSharing(n.id) }}><Share2 size={16} />Share</button>}
+              {backend.star && <button role="menuitem" className="mi" onClick={() => { close(); run(() => backend.star!(n.id, !n.starred)) }}><Star size={16} />{n.starred ? 'Remove star' : 'Star'}</button>}
+              {backend.versions && n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); setVersionsOf(n.id) }}><History size={16} />Versions</button>}
               {!n.from && <>
                 <div className="sep" />
                 <button role="menuitem" className="mi" onClick={() => { close(); setNaming({ id: n.id, name: n.name }) }}><Pencil size={16} />Rename</button>
@@ -255,9 +284,9 @@ export function App() {
             e.preventDefault()
             const name = naming.name.trim()
             if (!name) return
-            if (naming.id) patch([naming.id], () => ({ name, modified: new Date().toISOString() }))
-            else setNodes((all) => [...all, { id: `f-${crypto.randomUUID()}`, parent: folder ?? ROOT, kind: 'folder', name, modified: new Date().toISOString() }])
+            const id = naming.id
             setNaming(null)
+            run(() => (id ? backend.rename(id, name) : backend.createFolder(folder ?? ROOT, name)))
           }}>
             <label className="field"><span>Name</span>
               <input className="input" autoFocus value={naming.name} onChange={(e) => setNaming({ ...naming, name: e.target.value })} onFocus={(e) => { const dot = e.target.value.lastIndexOf('.'); e.target.setSelectionRange(0, dot > 0 && naming.id && byId.get(naming.id)?.kind === 'file' ? dot : e.target.value.length) }} /></label>
@@ -272,38 +301,64 @@ export function App() {
 
       {moving && <MoveDialog nodes={nodes} moving={moving} onClose={() => setMoving(null)} onMove={(to) => {
         const names = moving.length === 1 ? `“${byId.get(moving[0])?.name}”` : `${moving.length} items`
-        const before = new Map(moving.map((id) => [id, byId.get(id)?.parent ?? ROOT]))
-        patch(moving, () => ({ parent: to }))
+        const ids = moving
+        const before = new Map(ids.map((id) => [id, byId.get(id)?.parent ?? ROOT]))
         setMoving(null); setSelected(new Set())
-        setToast({ text: `${names} moved to ${to === ROOT ? 'My files' : byId.get(to)?.name}`, undo: () => setNodes((all) => all.map((n) => before.has(n.id) ? { ...n, parent: before.get(n.id)! } : n)) })
+        run(() => backend.move(ids, to), { text: `${names} moved to ${to === ROOT ? 'My files' : byId.get(to)?.name}`, undo: () => run(async () => {
+          for (const [id, parent] of before) await backend.move([id], parent)
+        }) })
       }} />}
 
       {confirmErase && (
         <Dialog title="Delete forever?" onClose={() => setConfirmErase(null)}>
-          <p className="dialog-text">{confirmErase.length === 1 ? `“${byId.get(confirmErase[0])?.name}”` : `${confirmErase.length} items`} and everything inside will be removed from every device and from the server. This can’t be undone.</p>
+          <p className="dialog-text">{confirmErase[0] === '*' ? 'Everything in Trash' : confirmErase.length === 1 ? `“${byId.get(confirmErase[0])?.name}” and everything inside it` : `${confirmErase.length} items and everything inside them`} will be removed from every device and from the server. This can’t be undone.</p>
           <div className="dialog-actions">
             <button className="btn btn-secondary" onClick={() => setConfirmErase(null)}>Cancel</button>
-            <button className="btn btn-danger" onClick={() => erase(confirmErase)}>Delete forever</button>
+            <button className="btn btn-danger" onClick={() => erase(confirmErase[0] === '*' ? nodes.filter((n) => n.trashed).map((n) => n.id) : confirmErase, confirmErase[0] === '*')}>Delete forever</button>
           </div>
         </Dialog>
       )}
 
       {sharing && byId.get(sharing) && <ShareDialog node={byId.get(sharing)!} onClose={() => setSharing(null)}
-        onChange={(p) => patch([sharing], () => p)} onCopied={() => setToast({ text: 'Link copied. The key is the part after #, so keep the whole link together.' })} />}
+        onChange={(p) => { (backend as { annotate?: (id: string, p: Partial<Node>) => void }).annotate?.(sharing, p) }} onCopied={() => setToast({ text: 'Link copied. The key is the part after #, so keep the whole link together.' })} />}
 
       {previewing && byId.get(previewing) && <Preview node={byId.get(previewing)!} siblings={shown.filter((n) => n.kind === 'file')}
-        onClose={() => setPreviewing(null)} onGo={setPreviewing} onDownload={download} onShare={(n) => setSharing(n.id)} />}
+        onClose={() => setPreviewing(null)} onGo={setPreviewing} onDownload={download} onShare={backend.live ? undefined : (n) => setSharing(n.id)}
+        load={(n) => backend.open(n.id)} />}
+      {versionsOf && byId.get(versionsOf) && backend.versions && <VersionsDialog node={byId.get(versionsOf)!} backend={backend} onClose={() => setVersionsOf(null)}
+        onError={(e) => setToast({ text: e.message, bad: true })} />}
 
       <Uploads state={uploads} />
-      {dragging && <div className="drop" aria-hidden><div><Upload size={28} /><b>Drop to encrypt and add to {view.kind === 'files' && path.length ? path[path.length - 1].name : 'My files'}</b><span>Files are encrypted in this tab before anything else happens.</span></div></div>}
+      {dragging && <div className="drop" aria-hidden><div><Upload size={28} /><b>Drop to encrypt and add to {view.kind === 'files' && path.length ? path[path.length - 1].name : 'My files'}</b><span>{backend.live ? 'Files are encrypted on this device before they’re uploaded.' : 'Files are encrypted in this tab before anything else happens.'}</span></div></div>}
       {toast && (
         <div className="toast" role="status">
-          <span className="msg"><Check size={15} className="ok" />{toast.text}</span>
+          <span className="msg">{toast.bad ? <AlertCircle size={15} className="bad" /> : <Check size={15} className="ok" />}{toast.text}</span>
           {toast.undo && <button className="btn btn-sm btn-secondary" onClick={() => { toast.undo!(); setToast(null) }}>Undo</button>}
         </div>
       )}
     </div>
   )
+}
+
+/** Files dropped onto the page, with folders walked so their files keep their paths. */
+async function dropped(dt: DataTransfer): Promise<{ file: File; path: string[] }[]> {
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => !!e)
+  if (!entries.length) return [...dt.files].map((file) => ({ file, path: [] }))
+  const out: { file: File; path: string[] }[] = []
+  const walk = async (entry: FileSystemEntry, path: string[]): Promise<void> => {
+    if (entry.isFile) {
+      out.push({ file: await new Promise<File>((ok, bad) => (entry as FileSystemFileEntry).file(ok, bad)), path })
+    } else if (entry.isDirectory) {
+      const reader = (entry as FileSystemDirectoryEntry).createReader()
+      for (;;) {
+        const batch = await new Promise<FileSystemEntry[]>((ok, bad) => reader.readEntries(ok, bad))
+        if (!batch.length) break
+        for (const child of batch) await walk(child, [...path, entry.name])
+      }
+    }
+  }
+  for (const e of entries) await walk(e, [])
+  return out
 }
 
 function sharedText(n: Node) {

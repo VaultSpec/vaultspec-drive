@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { File, FileArchive, FileImage, FileSpreadsheet, FileText, FileVideo, FolderClosed, FolderSymlink, Music } from 'lucide-react'
 import type { Node } from '../data'
 
@@ -37,8 +37,9 @@ export function FileIcon({ node, size = 18 }: { node: Node; size?: number }) {
   return <span className="ficon" style={{ color: l.c }} aria-hidden><I size={size} /></span>
 }
 
-/** Grid tile: the decrypted thumbnail for images (sample art here), the type icon otherwise. */
-export function Thumb({ node }: { node: Node }) {
+/** Grid tile: the thumbnail, decrypted here (sample art in the preview), or the type icon. */
+export function Thumb({ node, load }: { node: Node; load?: (id: string) => Promise<Blob | null> }) {
+  if (node.thumb && load) return <SealedThumb node={node} load={load} />
   if (node.art) return <span className="thumb art" style={{ background: `radial-gradient(120% 90% at 20% 15%, ${node.art[0]}, ${node.art[1]})` }} aria-hidden />
   if (node.blob && node.type?.startsWith('image/')) return <BlobImage blob={node.blob} />
   return <span className="thumb"><FileIcon node={node} size={34} /></span>
@@ -48,4 +49,18 @@ function BlobImage({ blob }: { blob: Blob }) {
   const url = useMemo(() => URL.createObjectURL(blob), [blob])
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   return <span className="thumb"><img src={url} alt="" /></span>
+}
+
+export function Logo({ size = 30 }: { size?: number }) {
+  return <img src="/logo.svg" width={size} height={size} alt="" style={{ borderRadius: size * 0.23 }} />
+}
+
+function SealedThumb({ node, load }: { node: Node; load: (id: string) => Promise<Blob | null> }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let gone = false, made: string | null = null
+    load(node.id).then((b) => { if (b && !gone) { made = URL.createObjectURL(b); setUrl(made) } }).catch(() => {})
+    return () => { gone = true; if (made) URL.revokeObjectURL(made) }
+  }, [node.id, node.revisionId, load])
+  return url ? <span className="thumb"><img src={url} alt="" /></span> : <span className="thumb"><FileIcon node={node} size={34} /></span>
 }

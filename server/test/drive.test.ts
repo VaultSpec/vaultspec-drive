@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sweep } from '../src/purge.ts'
 import { chunkPrefix, userPrefix } from '../src/storage.ts'
+import { openThumbnail } from '../../web/src/crypto/vsd.ts'
 import { addressKeys, ApiError, CHUNK_SIZE, DriveClient, blobSize } from './client.ts'
 import { internalHeaders, setup } from './helpers.ts'
 
@@ -83,6 +84,23 @@ describe('files', () => {
     const got: Uint8Array[] = []
     await u.c.download(up.fileId, listed.key, listed.revision.id, (i, p) => { got[i] = p }, u.keys.pub)
     expect(Buffer.concat(got).equals(Buffer.from(data))).toBe(true)
+  })
+
+  it('keeps a sealed thumbnail with the version and says whether there is one', async () => {
+    const u = await user()
+    const s = await u.c.start(1000, { parentId: u.rootId, parentKey: u.rootKey, name: 'beach.jpg', type: 'image/jpeg' })
+    await u.c.send(s, [0], () => bytes(1000))
+    const picture = bytes(2048)
+    const { node } = await u.c.commit(s, picture)
+    expect(node.revision.thumbnail).toBe(true)
+    const { thumbnail } = await u.c.call('GET', `/v1/revisions/${s.revisionId}/thumbnail`)
+    expect(Buffer.from(await openThumbnail(s.fileKey, thumbnail, s.fileId, s.revisionId)).equals(Buffer.from(picture))).toBe(true)
+
+    const plain = await u.c.uploadBytes(bytes(10), { parentId: u.rootId, parentKey: u.rootKey, name: 'a.txt' })
+    expect(plain.node.revision.thumbnail).toBe(false)
+    await expect(u.c.call('GET', `/v1/revisions/${plain.revisionId}/thumbnail`)).rejects.toMatchObject({ status: 404 })
+    const other = await user()
+    await expect(other.c.call('GET', `/v1/revisions/${s.revisionId}/thumbnail`)).rejects.toMatchObject({ status: 404 })
   })
 
   it('an empty file is one empty chunk', async () => {

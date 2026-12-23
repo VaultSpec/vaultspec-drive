@@ -184,6 +184,14 @@ export function fileRoutes(app: FastifyInstance, deps: Deps) {
     return { ...revisionOut(r), manifest: r.manifest, signature: r.signature, thumbnail: r.thumbnail }
   })
 
+  // Just the sealed thumbnail, for grids (the manifest of a big file is much larger).
+  app.get('/v1/revisions/:id/thumbnail', { preHandler: auth }, async (request) => {
+    const { id: revisionId } = z.object({ id }).parse(request.params)
+    const r = await revision(deps.db, me(request), revisionId)
+    if (!r.thumbnail) throw new HttpError(404, 'no_thumbnail', 'That version has no thumbnail.')
+    return { thumbnail: r.thumbnail }
+  })
+
   // Signed URLs to fetch chunks straight from storage.
   app.post('/v1/revisions/:id/urls', { preHandler: auth }, async (request) => {
     const { id: revisionId } = z.object({ id }).parse(request.params)

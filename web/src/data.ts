@@ -28,8 +28,11 @@ export interface Node {
   text?: string
   /** Uploaded in this tab: the real file, kept in memory only. */
   blob?: Blob
-  /** Uploaded in this tab: how many encrypted chunks it became. */
+  /** How many encrypted chunks the current version is. */
   chunks?: number
+  /** Live: the current version, and whether it has a sealed thumbnail. */
+  revisionId?: string
+  thumb?: boolean
 }
 
 export const ME: Person = { name: 'Asha Verma', email: 'asha@vaultspecmail.com' }

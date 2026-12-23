@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import {
   chunkHash, contentKey, decryptChunk, encryptChunk, newKey, openManifest, openMeta, openNodeKey, openRootKey, sealManifest, sealMeta,
-  sealNodeKey, sealRootKey, signRevision, verifyRevision, CHUNK_SIZE, type Manifest, type Meta,
+  sealNodeKey, sealRootKey, sealThumbnail, signRevision, verifyRevision, CHUNK_SIZE, type Manifest, type Meta,
 } from '../../web/src/crypto/vsd.ts'
 import { publicKeysOf, random, utf8, type Envelope, type PrivateKeys } from '../../web/src/crypto/vsp.ts'
 
@@ -113,12 +113,13 @@ export class DriveClient {
     return s.hashes.flatMap((h, i) => (h && have.has(`${i}.${h}`) ? [] : [i]))
   }
 
-  async commit(s: UploadState) {
+  async commit(s: UploadState, thumbnail?: Uint8Array) {
     const manifest: Manifest = { v: 1, size: s.size, chunks: s.hashes.map((hash, i) => ({ size: s.blobSizes[i], hash: hash! })), author: this.author, created: new Date().toISOString() }
     const key = contentKey(s.fileKey, s.fileId, s.revisionId)
     const sealed = await sealManifest(key, manifest, s.fileId, s.revisionId)
     const signature = signRevision(this.keys, s.fileId, s.revisionId, utf8(JSON.stringify(manifest)))
-    return this.call('POST', `/v1/uploads/${s.revisionId}/commit`, { manifest: sealed, signature, author: this.author, chunks: s.hashes })
+    const thumb = thumbnail ? { thumbnail: await sealThumbnail(s.fileKey, thumbnail, s.fileId, s.revisionId) } : {}
+    return this.call('POST', `/v1/uploads/${s.revisionId}/commit`, { manifest: sealed, signature, author: this.author, chunks: s.hashes, ...thumb })
   }
 
   /** Uploads a whole buffer: start, send everything, commit. */

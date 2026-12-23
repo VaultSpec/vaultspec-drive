@@ -1,17 +1,17 @@
-import { Clock, FolderClosed, Link2, Monitor, Moon, Plus, Star, Sun, Trash2, Users } from 'lucide-react'
-import { ME } from '../data'
+import { Clock, FolderClosed, Link2, LogOut, Monitor, Moon, Plus, Star, Sun, Trash2, Users } from 'lucide-react'
+import type { Person } from '../data'
 import { bytes } from './bits'
 
 export type View =
   | { kind: 'files'; folder: string }
   | { kind: 'recent' } | { kind: 'starred' } | { kind: 'shared' } | { kind: 'links' } | { kind: 'trash' }
 
-export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, counts }: {
-  view: View; go: (v: View) => void; used: number; mail: number; total: number
+export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, counts, live, me, onSignOut }: {
+  view: View; go: (v: View) => void; used: number; mail: number; total: number; live: boolean; me: Person; onSignOut?: () => void
   theme: 'system' | 'light' | 'dark'; setTheme: (t: 'system' | 'light' | 'dark') => void
   onNew: (r: DOMRect) => void; counts: { shared: number; trash: number }
 }) {
-  const items: [View, string, React.ReactNode, number?][] = [
+  const places: [View, string, React.ReactNode, number?][] = [
     [{ kind: 'files', folder: 'root' }, 'My files', <FolderClosed size={17} />],
     [{ kind: 'recent' }, 'Recent', <Clock size={17} />],
     [{ kind: 'starred' }, 'Starred', <Star size={17} />],
@@ -19,6 +19,8 @@ export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, c
     [{ kind: 'links' }, 'Shared by me', <Link2 size={17} />],
     [{ kind: 'trash' }, 'Trash', <Trash2 size={17} />],
   ]
+  // Starred and sharing come later for your real drive (sharing is D3)
+  const items = places.filter(([v]) => !live || !['starred', 'shared', 'links'].includes(v.kind))
   const all = used + mail
   const pct = Math.min(100, (all / total) * 100)
   const level = pct >= 100 ? 'full' : pct >= 80 ? 'warn' : ''
@@ -41,11 +43,12 @@ export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, c
             <span className="m-mail" style={{ width: `${Math.min(100 - (used / total) * 100, (mail / total) * 100)}%` }} />
           </div>
           <div className="legend"><span><i className="m-drive" />Drive {bytes(used)}</span><span><i className="m-mail" />Mail {bytes(mail)}</span></div>
-          <p className="faint">Free plan. Drive and Mail share one storage pool.</p>
+          <p className="faint">{total ? 'Free plan. Drive and Mail share one storage pool.' : ''}</p>
         </div>
         <div className="addr">
-          <span className="avatar" style={{ background: '#3b6ea5' }}>AV</span>
-          <span className="grow"><b className="truncate">{ME.name}</b><span className="muted truncate">{ME.email}</span></span>
+          <span className="avatar" style={{ background: '#3b6ea5' }}>{initials(me.name)}</span>
+          <span className="grow"><b className="truncate">{me.name}</b><span className="muted truncate">{me.email}</span></span>
+          {onSignOut && <button className="icon-btn" aria-label="Sign out" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>}
         </div>
         <div className="appearance">Appearance
           <div className="seg" role="group" aria-label="Appearance">
@@ -58,3 +61,5 @@ export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, c
     </aside>
   )
 }
+
+const initials = (name: string) => name.split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?'

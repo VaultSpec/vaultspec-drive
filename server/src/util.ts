@@ -69,7 +69,7 @@ export async function liveFolder(q: Q, userId: string, folderId: string) {
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
 
 export const NODE_COLUMNS = `n.id, n.parent_id, n.kind, n.node_key, n.meta, n.current_revision, n.seq, n.created_at, n.updated_at,
-  n.trashed_at, n.purged_at, r.size AS r_size, r.chunk_count AS r_chunks, r.author AS r_author, r.committed_at AS r_at`
+  n.trashed_at, n.purged_at, r.size AS r_size, r.chunk_count AS r_chunks, r.author AS r_author, r.committed_at AS r_at, r.thumbnail IS NOT NULL AS r_thumb`
 export const NODE_FROM = 'nodes n LEFT JOIN revisions r ON r.id = n.current_revision'
 
 export function nodeOut(r: Record<string, any>) {
@@ -78,7 +78,7 @@ export function nodeOut(r: Record<string, any>) {
     nodeKey: r.node_key, meta: r.meta, seq: Number(r.seq),
     createdAt: r.created_at, updatedAt: r.updated_at, trashedAt: r.trashed_at, purged: Boolean(r.purged_at),
     revision: r.current_revision
-      ? { id: r.current_revision as string, size: num(r.r_size), chunkCount: num(r.r_chunks), author: r.r_author, committedAt: r.r_at }
+      ? { id: r.current_revision as string, size: num(r.r_size), chunkCount: num(r.r_chunks), author: r.r_author, committedAt: r.r_at, thumbnail: Boolean(r.r_thumb) }
       : null,
   }
 }
