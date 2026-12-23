@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.impeccable/mocks/
+.local/
+.DS_Store
+*.log
+*.tsbuildinfo

@@ -1,0 +1,55 @@
+import { useEffect, useMemo } from 'react'
+import { ChevronLeft, ChevronRight, Download, Lock, Share2, X } from 'lucide-react'
+import type { Node } from '../data'
+import { FileIcon, bytes, look, when } from './bits'
+
+export function Preview({ node, siblings, onClose, onGo, onDownload, onShare }: {
+  node: Node; siblings: Node[]; onClose: () => void; onGo: (id: string) => void; onDownload: (n: Node) => void; onShare: (n: Node) => void
+}) {
+  const i = siblings.findIndex((s) => s.id === node.id)
+  const prev = i > 0 ? siblings[i - 1] : undefined, next = i >= 0 && i < siblings.length - 1 ? siblings[i + 1] : undefined
+  const url = useMemo(() => node.blob ? URL.createObjectURL(node.blob) : null, [node])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      else if (e.key === 'ArrowLeft' && prev) onGo(prev.id)
+      else if (e.key === 'ArrowRight' && next) onGo(next.id)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [prev, next, onClose, onGo])
+  const t = node.type ?? ''
+
+  let body: React.ReactNode
+  if (node.art) body = <div className="pv-img art" style={{ background: `radial-gradient(120% 90% at 20% 15%, ${node.art[0]}, ${node.art[1]})` }} role="img" aria-label={`Sample picture: ${node.name}`} />
+  else if (url && t.startsWith('image/')) body = <img className="pv-img" src={url} alt={node.name} />
+  else if (url && t.startsWith('video/')) body = <video className="pv-img" src={url} controls />
+  else if (url && t === 'application/pdf') body = <iframe className="pv-doc" src={url} title={node.name} sandbox="" />
+  else if (node.text) body = <pre className="pv-text">{node.text}</pre>
+  else if (url && (t.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(node.name))) body = <TextBlob blob={node.blob!} />
+  else body = <div className="pv-none"><FileIcon node={node} size={48} /><b>No preview for this {look(node).label.toLowerCase()}</b><span className="muted">Download it to open it on this device.</span></div>
+
+  return (
+    <div className="preview" role="dialog" aria-modal="true" aria-label={`Preview: ${node.name}`}>
+      <header className="pv-h">
+        <button className="icon-btn" aria-label="Close preview" onClick={onClose}><X size={18} /></button>
+        <FileIcon node={node} />
+        <span className="grow"><b className="truncate">{node.name}</b><span className="muted">{bytes(node.size ?? 0)} · {when(node.modified)}{node.chunks ? ` · ${node.chunks} encrypted ${node.chunks === 1 ? 'chunk' : 'chunks'}` : ''}</span></span>
+        {!node.from && <button className="pill" onClick={() => onShare(node)}><Share2 size={15} />Share</button>}
+        <button className="pill" onClick={() => onDownload(node)}><Download size={15} />Download</button>
+      </header>
+      <div className="pv-body">
+        {prev && <button className="pv-nav l icon-btn" aria-label={`Previous: ${prev.name}`} onClick={() => onGo(prev.id)}><ChevronLeft size={22} /></button>}
+        {body}
+        {next && <button className="pv-nav r icon-btn" aria-label={`Next: ${next.name}`} onClick={() => onGo(next.id)}><ChevronRight size={22} /></button>}
+      </div>
+      <footer className="pv-f"><Lock size={12} /> Decrypted in this tab. {node.art || node.text ? 'Sample file.' : ''}</footer>
+    </div>
+  )
+}
+
+function TextBlob({ blob }: { blob: Blob }) {
+  const text = useMemo(() => ({ v: '' }), [blob])
+  return <pre className="pv-text" ref={(el) => { if (el && !text.v) blob.slice(0, 200_000).text().then((s) => { text.v = s; el.textContent = s }) }} />
+}

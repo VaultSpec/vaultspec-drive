@@ -1,0 +1,81 @@
+# VaultSpec Drive format, version 1
+
+Status: draft for D0 review. Reference code: `web/src/crypto/vsd.ts`. Vectors: `spec/vsd-vectors.json` (made by
+`web/scripts/vectors.ts`; every port must open them).
+
+Drive uses only the VaultSpec protocol primitives that Pass and Mail already use (`vsp.ts`):
+
+- AES-256-GCM with a 12-byte random nonce; envelopes are `{ v: 1, n, c }` (base64url nonce and ciphertext with tag).
+- HKDF-SHA-256 with no salt, the info string being the label below.
+- X-Wing (ML-KEM-768 + X25519) to wrap keys to a person; Ed25519 + ML-DSA-65 to sign (both must verify).
+- Argon2id for link passwords.
+
+Every encryption binds a label (associated data) naming what it is and which ids it belongs to, so nothing sealed for
+one place can be passed off in another.
+
+## What the server sees
+
+The tree's shape (which node is inside which), node ids, encrypted sizes, times, who a node is shared with, and
+link ids. It never sees names, file types, sizes before encryption, content, thumbnails or any key.
+
+## Keys
+
+| Key | Made | Sealed with | Label |
+|---|---|---|---|
+| Drive key | once per account, 32 random bytes | the account key, as the account's `drive` product key (the same mechanism as Mail's) | (account library) |
+| Root folder key | once per account | the drive key | `vsd:v1:root-key:<userId>` |
+| Node key (folder or file) | per node | its parent folder's key | `vsd:v1:node-key:<nodeId>:<parentId>` |
+| Content key | per file revision | derived: HKDF(file key, label) | `vsd:v1:content:<fileId>:<revisionId>` |
+
+Moving a node re-seals its node key under the new parent; nothing else changes. Renaming re-seals its metadata.
+
+## Metadata
+
+`{ v: 1, name, kind: "file" | "folder", type?, size?, modified? }` as JSON, sealed with the node's own key,
+label `vsd:v1:meta:<nodeId>`. `size` is the size before encryption; `modified` is ISO 8601 from the source device.
+
+## File content
+
+- Content is split into chunks of 4 MiB (4,194,304 bytes); the last may be shorter. An empty file is one empty chunk.
+- Chunk blob: `0x01 | nonce (12) | AES-256-GCM(content key, chunk)`, label
+  `vsd:v1:chunk:<fileId>:<revisionId>:<index>:<last>` where `last` is `1` for the final chunk, else `0`. A chunk
+  can't be moved to another position, file or revision, and a file can't be cut short at a chunk boundary.
+- **Manifest** per revision: `{ v: 1, size, chunks: [{ size, hash }], author, created }`, where `hash` is the
+  base64url SHA-256 of each encrypted chunk blob. Sealed with the content key, label `vsd:v1:manifest:<fileId>:<revisionId>`.
+  Readers check every chunk's hash against the manifest before decrypting, and the total against `size`.
+- **Revision signature:** the author signs `"vsd:v1:revision:<fileId>:<revisionId>:" || SHA-256(manifest JSON bytes)`
+  with their address keys. Readers verify it against the author's published keys (the Mail directory), so in a
+  shared folder everyone can see who wrote each version.
+- **Thumbnail** (made on the device): sealed with the content key, label `vsd:v1:thumbnail:<fileId>:<revisionId>`.
+
+## Sharing with a VaultSpec address
+
+The sharer looks up the recipient's address key in the directory, checks its signature (as Mail does before sending),
+and wraps the shared node's key with X-Wing:
+
+`{ v: 1, keyId, kem, n, c }`: `kem` is the X-Wing ciphertext; `n, c` seal the node key with
+HKDF(shared secret, label), label `vsd:v1:share-key:<shareId>:<keyId>`.
+
+The recipient opens it with their address private key (sealed under their Mail key) and then reads the shared
+subtree with the ordinary node keys below it. Removing someone stops the server handing them anything new; files
+changed after that get a new file key, so revisions written later can't be opened with what they kept.
+
+## Public links
+
+- A link is `https://drive.vaultspec.me/s/<linkId>#<secret>`. The 32-byte secret is in the fragment, which browsers
+  never send to the server.
+- Link key = HKDF(secret, label `vsd:v1:link:<linkId>`); with a password, HKDF(secret || Argon2id(password), same label).
+  Argon2id: password NFKC-normalised, 16-byte random salt stored with the link, t = 3, m = 64 MiB, p = 1, 32 bytes.
+- The shared node's key is sealed with the link key, label `vsd:v1:link-node-key:<linkId>:<nodeId>`.
+- Expiry and download limits are kept by the server, which can refuse to hand out the sealed key; they don't depend
+  on the visitor's browser.
+
+## Storage accounting
+
+The server counts encrypted bytes (chunk blobs, manifests, thumbnails, sealed metadata) for every live node,
+including old revisions and trash, and adds the account's Mail storage to the same total.
+
+## Open for review
+
+- 4 MiB chunks: a balance between request count and memory; phones may upload one chunk at a time.
+- Whether removing someone from a share should also re-encrypt existing files (costly) or only new revisions (this draft).
