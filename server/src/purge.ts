@@ -23,8 +23,12 @@ export async function purge(q: Q, userId: string, nodeIds: string[]) {
     await q.query('INSERT INTO garbage (prefix) SELECT unnest($1::text[])', [files.map((f) => filePrefix(userId, f))])
     await q.query('DELETE FROM revisions WHERE file_id = ANY($1::uuid[]) AND user_id = $2', [files, userId])
   }
+  // Nobody can be given what's gone: its shares, links and earlier keys go with it
+  await q.query('DELETE FROM shares WHERE node_id = ANY($1::uuid[])', [all])
+  await q.query('DELETE FROM links WHERE node_id = ANY($1::uuid[])', [all])
+  await q.query('DELETE FROM prior_keys WHERE node_id = ANY($1::uuid[])', [all])
   await q.query(
-    `UPDATE nodes SET purged_at = now(), node_key = NULL, meta = NULL, current_revision = NULL, trashed_at = NULL,
+    `UPDATE nodes SET purged_at = now(), node_key = NULL, meta = NULL, current_revision = NULL, trashed_at = NULL, rekey_needed = false,
        seq = nextval('node_seq'), updated_at = now() WHERE id = ANY($1::uuid[])`,
     [all],
   )

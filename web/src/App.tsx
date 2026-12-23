@@ -52,6 +52,9 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const live = useMemo(() => nodes.filter((n) => !trashed(n, byId)), [nodes, byId])
   const folder = view.kind === 'files' ? view.folder : null
+  // Inside something shared with you, adding needs edit access
+  const here = folder && folder !== ROOT ? byId.get(folder) : undefined
+  const canAdd = !here || !theirs(here) || here.role === 'edit'
 
   const uploads = useUploads(backend)
   // Dev only: lets a test script add files the way the folder picker does, and read them back (stripped from builds)
@@ -73,7 +76,7 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
     let list: Node[]
     switch (view.kind) {
       case 'files': list = live.filter((n) => n.parent === view.folder); break
-      case 'recent': list = live.filter((n) => n.kind === 'file' && !n.from).sort((a, b) => b.modified.localeCompare(a.modified)).slice(0, 12); break
+      case 'recent': list = live.filter((n) => n.kind === 'file' && !n.from && !n.role).sort((a, b) => b.modified.localeCompare(a.modified)).slice(0, 12); break
       case 'starred': list = live.filter((n) => n.starred); break
       case 'shared': list = live.filter((n) => n.from); break
       case 'links': list = live.filter((n) => !n.from && (n.link || n.shares?.length)); break
@@ -133,7 +136,7 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
 
   return (
     <div className={`shell${drawer ? ' drawer' : ''}`}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') && !inTrash) { e.preventDefault(); setDragging(true) } }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') && !inTrash && canAdd) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false) }} onDrop={onDrop}>
       <Sidebar view={view} go={go} used={used} mail={usage.mail} total={usage.limit} theme={theme} setTheme={setTheme} live={backend.live} me={backend.me} onSignOut={onSignOut}
         onNew={(r) => setNewMenu({ x: r.left, y: r.bottom + 6 })} counts={{ shared: live.filter((n) => n.from).length, trash: nodes.filter((n) => n.trashed).length }} />
@@ -147,7 +150,9 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
             {view.kind === 'files' ? (
               <nav className="crumbs" aria-label="Folder path">
                 {path.length > 0 && <button className="icon-btn back" aria-label="Up one folder" onClick={() => go({ kind: 'files', folder: path[path.length - 2]?.id ?? ROOT })}><ArrowLeft size={17} /></button>}
-                <button className={path.length ? 'crumb' : 'crumb here'} onClick={() => go({ kind: 'files', folder: ROOT })} aria-current={path.length ? undefined : 'page'}>My files</button>
+                {path[0]?.from
+                  ? <button className="crumb" onClick={() => go({ kind: 'shared' })}>Shared with me</button>
+                  : <button className={path.length ? 'crumb' : 'crumb here'} onClick={() => go({ kind: 'files', folder: ROOT })} aria-current={path.length ? undefined : 'page'}>My files</button>}
                 {path.map((p, i) => (
                   <span key={p.id} className="crumb-wrap"><ChevronRight size={15} className="faint" />
                     <button className={i === path.length - 1 ? 'crumb here' : 'crumb'} aria-current={i === path.length - 1 ? 'page' : undefined} onClick={() => go({ kind: 'files', folder: p.id })}>{p.name}</button>
@@ -184,15 +189,15 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
               <button className="pill" onClick={() => restore(sel)}><RotateCcw size={15} />Restore</button>
               <button className="pill danger" onClick={() => setConfirmErase(sel)}><Trash2 size={15} />Delete forever</button>
             </> : <>
-              {!backend.live && sel.length === 1 && !selNodes[0].from && <button className="pill" onClick={() => setSharing(sel[0])}><Share2 size={15} />Share</button>}
-              {!selNodes.some((n) => n.from) && <button className="pill" onClick={() => setMoving(sel)}><FolderInput size={15} />Move</button>}
-              {!selNodes.some((n) => n.from) && <button className="pill" onClick={() => trash(sel)}><Trash2 size={15} />Move to Trash</button>}
+              {backend.sharing && sel.length === 1 && !theirs(selNodes[0]) && <button className="pill" onClick={() => setSharing(sel[0])}><Share2 size={15} />Share</button>}
+              {!selNodes.some(theirs) && <button className="pill" onClick={() => setMoving(sel)}><FolderInput size={15} />Move</button>}
+              {!selNodes.some(theirs) && <button className="pill" onClick={() => trash(sel)}><Trash2 size={15} />Move to Trash</button>}
             </>}
           </div>
         )}
 
         <div className="files" onClick={(e) => { if (e.target === e.currentTarget) setSelected(new Set()) }}>
-          {shown.length === 0 ? <Empty view={view} query={query} onUpload={() => picker.current?.click()} /> : layout === 'list' ? (
+          {shown.length === 0 ? <Empty view={view} query={query} onUpload={canAdd ? () => picker.current?.click() : undefined} /> : layout === 'list' ? (
             <div role="grid" aria-label="Files" className="table">
               <div role="row" className="tr th">
                 <span role="columnheader" className="c-check"><span className="sr">Select</span></span>
@@ -210,7 +215,7 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
                     <button className="name truncate" onClick={() => open(n)}>{n.name}</button>
                     {n.starred && <Star size={13} className="star" aria-label="Starred" fill="currentColor" />}
                     {(n.shares?.length || n.link) && !n.from && <span className="shared" title={sharedText(n)}>{n.link ? <Link2 size={13} /> : <Users size={13} />}<span className="sr">{sharedText(n)}</span></span>}
-                    {query && n.parent && <span className="where faint truncate">in {n.parent === ROOT ? 'My files' : byId.get(n.parent)?.name}</span>}
+                    {query && <span className="where faint truncate">{n.parent === null ? `from ${n.from?.name ?? 'someone'}` : `in ${n.parent === ROOT ? 'My files' : byId.get(n.parent)?.name}`}</span>}
                   </span>
                   <span role="gridcell" className="c-mod muted">{view.kind === 'shared' ? n.from?.name : when(inTrash ? n.trashed! : n.modified)}</span>
                   <span role="gridcell" className="c-size muted num">{n.kind === 'file' ? bytes(n.size ?? 0) : '—'}</span>
@@ -246,9 +251,10 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
 
       {newMenu && (
         <Popover x={newMenu.x} y={newMenu.y} onClose={() => setNewMenu(null)} label="New">
-          <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); picker.current?.click() }}><Upload size={16} />Upload files</button>
-          <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); folderPicker.current?.click() }}><FolderUp size={16} />Upload a folder</button>
-          <button role="menuitem" className="mi" onClick={() => { setNewMenu(null); if (view.kind !== 'files') go({ kind: 'files', folder: ROOT }); setNaming({ name: '' }) }}><FolderPlus size={16} />New folder</button>
+          {!canAdd && <p className="mi-note">You can view this folder, not add to it.</p>}
+          <button role="menuitem" className="mi" disabled={!canAdd} onClick={() => { setNewMenu(null); picker.current?.click() }}><Upload size={16} />Upload files</button>
+          <button role="menuitem" className="mi" disabled={!canAdd} onClick={() => { setNewMenu(null); folderPicker.current?.click() }}><FolderUp size={16} />Upload a folder</button>
+          <button role="menuitem" className="mi" disabled={!canAdd} onClick={() => { setNewMenu(null); if (view.kind !== 'files') go({ kind: 'files', folder: ROOT }); setNaming({ name: '' }) }}><FolderPlus size={16} />New folder</button>
         </Popover>
       )}
 
@@ -264,14 +270,14 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
             </> : <>
               {n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); setPreviewing(n.id) }}>Open</button>}
               {n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); download(n) }}><Download size={16} />Download</button>}
-              {!backend.live && !n.from && <button role="menuitem" className="mi" onClick={() => { close(); setSharing(n.id) }}><Share2 size={16} />Share</button>}
+              {backend.sharing && !theirs(n) && <button role="menuitem" className="mi" onClick={() => { close(); setSharing(n.id) }}><Share2 size={16} />Share</button>}
               {backend.star && <button role="menuitem" className="mi" onClick={() => { close(); run(() => backend.star!(n.id, !n.starred)) }}><Star size={16} />{n.starred ? 'Remove star' : 'Star'}</button>}
               {backend.versions && n.kind === 'file' && <button role="menuitem" className="mi" onClick={() => { close(); setVersionsOf(n.id) }}><History size={16} />Versions</button>}
-              {!n.from && <>
+              {(!theirs(n) || (n.role === 'edit' && !n.from)) && <>
                 <div className="sep" />
                 <button role="menuitem" className="mi" onClick={() => { close(); setNaming({ id: n.id, name: n.name }) }}><Pencil size={16} />Rename</button>
-                <button role="menuitem" className="mi" onClick={() => { close(); setMoving([n.id]) }}><FolderInput size={16} />Move</button>
-                <button role="menuitem" className="mi danger" onClick={() => { close(); trash([n.id]) }}><Trash2 size={16} />Move to Trash</button>
+                {!theirs(n) && <button role="menuitem" className="mi" onClick={() => { close(); setMoving([n.id]) }}><FolderInput size={16} />Move</button>}
+                {!theirs(n) && <button role="menuitem" className="mi danger" onClick={() => { close(); trash([n.id]) }}><Trash2 size={16} />Move to Trash</button>}
               </>}
             </>}
           </Popover>
@@ -319,11 +325,11 @@ export function App({ backend, onSignOut }: { backend: Backend; onSignOut?: () =
         </Dialog>
       )}
 
-      {sharing && byId.get(sharing) && <ShareDialog node={byId.get(sharing)!} onClose={() => setSharing(null)}
-        onChange={(p) => { (backend as { annotate?: (id: string, p: Partial<Node>) => void }).annotate?.(sharing, p) }} onCopied={() => setToast({ text: 'Link copied. The key is the part after #, so keep the whole link together.' })} />}
+      {sharing && byId.get(sharing) && backend.sharing && <ShareDialog node={byId.get(sharing)!} sharer={backend.sharing} live={backend.live} onClose={() => setSharing(null)}
+        onCopied={() => setToast({ text: 'Link copied. The key is the part after #, so keep the whole link together.' })} />}
 
       {previewing && byId.get(previewing) && <Preview node={byId.get(previewing)!} siblings={shown.filter((n) => n.kind === 'file')}
-        onClose={() => setPreviewing(null)} onGo={setPreviewing} onDownload={download} onShare={backend.live ? undefined : (n) => setSharing(n.id)}
+        onClose={() => setPreviewing(null)} onGo={setPreviewing} onDownload={download} onShare={backend.sharing ? (n) => { if (!theirs(n)) setSharing(n.id) } : undefined}
         load={(n) => backend.open(n.id)} />}
       {versionsOf && byId.get(versionsOf) && backend.versions && <VersionsDialog node={byId.get(versionsOf)!} backend={backend} onClose={() => setVersionsOf(null)}
         onError={(e) => setToast({ text: e.message, bad: true })} />}
@@ -361,16 +367,21 @@ async function dropped(dt: DataTransfer): Promise<{ file: File; path: string[] }
   return out
 }
 
+/** Someone else's: shared with you, or inside something that is. */
+const theirs = (n: Node) => !!(n.from || n.role)
+
 function sharedText(n: Node) {
   const people = n.shares?.length ? `Shared with ${n.shares.map((s) => s.person.name).join(', ')}` : ''
   const link = n.link ? 'Anyone with the link can open it' : ''
   return [people, link].filter(Boolean).join('. ')
 }
 
-function Empty({ view, query, onUpload }: { view: View; query: string; onUpload: () => void }) {
+function Empty({ view, query, onUpload }: { view: View; query: string; onUpload?: () => void }) {
   if (query) return <div className="empty"><Search size={28} /><h3>Nothing called “{query}”</h3><p>Search looks at names decrypted on this device, across all your folders.</p></div>
   switch (view.kind) {
-    case 'files': return <div className="empty"><Upload size={28} /><h3>This folder is empty</h3><p>Drop files here or upload them. They’re encrypted on this device first.</p><button className="btn btn-primary" onClick={onUpload}><Upload size={16} />Upload files</button></div>
+    case 'files': return onUpload
+      ? <div className="empty"><Upload size={28} /><h3>This folder is empty</h3><p>Drop files here or upload them. They’re encrypted on this device first.</p><button className="btn btn-primary" onClick={onUpload}><Upload size={16} />Upload files</button></div>
+      : <div className="empty"><Users size={28} /><h3>This folder is empty</h3><p>You can view this shared folder. Only people who can edit it can add files.</p></div>
     case 'trash': return <div className="empty"><Trash2 size={28} /><h3>Trash is empty</h3><p>Things you delete stay here for 30 days.</p></div>
     case 'starred': return <div className="empty"><Star size={28} /><h3>No stars yet</h3><p>Star files and folders to find them here.</p></div>
     case 'shared': return <div className="empty"><Users size={28} /><h3>Nothing shared with you yet</h3><p>When someone shares with your address, it shows up here.</p></div>

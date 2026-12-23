@@ -36,6 +36,23 @@ export interface Backend {
   restoreVersion?(id: string, revisionId: string): Promise<void>
   deleteVersion?(id: string, revisionId: string): Promise<void>
   signOut?(): Promise<void>
+  /** Sharing with people and by link (owner only). */
+  sharing?: Sharer
+}
+
+export interface LinkOptions { password?: string; expiresAt?: string | null; maxDownloads?: number | null }
+
+export interface Sharer {
+  /** Wraps the item's key to their published address key, checked against its signature. */
+  shareWith(id: string, address: string, role: 'view' | 'edit'): Promise<void>
+  setRole(id: string, address: string, role: 'view' | 'edit'): Promise<void>
+  /** Stops sharing, then gives the item and everything inside new keys. */
+  unshare(id: string, address: string): Promise<void>
+  /** Returns the link to copy. A password can only be set when the link is made. */
+  makeLink(id: string, options: LinkOptions): Promise<string>
+  linkUrl(id: string): Promise<string>
+  updateLink(id: string, options: Omit<LinkOptions, 'password'>): Promise<void>
+  removeLink(id: string): Promise<void>
 }
 
 /** Things inside a trashed folder are in Trash too. */

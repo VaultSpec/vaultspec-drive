@@ -52,9 +52,9 @@ export class DriveClient {
     return { rootId: root.id as string, rootKey: await openRootKey(driveKey, root.nodeKey, userId) }
   }
 
-  async folder(parentId: string, parentKey: Uint8Array, name: string) {
+  async folder(parentId: string, parentKey: Uint8Array, name: string, parentEpoch = 0) {
     const id = crypto.randomUUID(), key = newKey()
-    await this.call('POST', '/v1/folders', { id, parentId, nodeKey: await sealNodeKey(parentKey, key, id, parentId), meta: await sealMeta(key, { v: 1, name, kind: 'folder' }, id) })
+    await this.call('POST', '/v1/folders', { id, parentId, parentEpoch, nodeKey: await sealNodeKey(parentKey, key, id, parentId), meta: await sealMeta(key, { v: 1, name, kind: 'folder' }, id) })
     return { id, key }
   }
 
@@ -67,7 +67,7 @@ export class DriveClient {
   }
 
   /** Starts an upload of `size` bytes: a new file in a folder, or a new version of a file. */
-  async start(size: number, target: { parentId: string; parentKey: Uint8Array; name: string; type?: string } | { fileId: string; fileKey: Uint8Array }): Promise<UploadState> {
+  async start(size: number, target: { parentId: string; parentKey: Uint8Array; name: string; type?: string; parentEpoch?: number } | { fileId: string; fileKey: Uint8Array; keyEpoch?: number }): Promise<UploadState> {
     const chunkCount = Math.max(1, Math.ceil(size / CHUNK_SIZE))
     const blobSizes = Array.from({ length: chunkCount }, (_, i) => blobSize(Math.min(CHUNK_SIZE, size - i * CHUNK_SIZE)))
     const revisionId = crypto.randomUUID()
@@ -75,11 +75,11 @@ export class DriveClient {
     if ('parentId' in target) {
       fileId = crypto.randomUUID(); fileKey = newKey()
       const meta: Meta = { v: 1, name: target.name, kind: 'file', type: target.type ?? 'application/octet-stream', size }
-      newFile = { parentId: target.parentId, nodeKey: await sealNodeKey(target.parentKey, fileKey, fileId, target.parentId), meta: await sealMeta(fileKey, meta, fileId) }
+      newFile = { parentId: target.parentId, parentEpoch: target.parentEpoch ?? 0, nodeKey: await sealNodeKey(target.parentKey, fileKey, fileId, target.parentId), meta: await sealMeta(fileKey, meta, fileId) }
     } else {
       fileId = target.fileId; fileKey = target.fileKey
     }
-    await this.call('POST', '/v1/uploads', { revisionId, fileId, size: blobSizes.reduce((a, b) => a + b, 0), chunkCount, ...(newFile ? { newFile } : {}) })
+    await this.call('POST', '/v1/uploads', { revisionId, fileId, size: blobSizes.reduce((a, b) => a + b, 0), chunkCount, ...(newFile ? { newFile } : { keyEpoch: 'keyEpoch' in target ? target.keyEpoch ?? 0 : 0 }) })
     return { revisionId, fileId, fileKey, size, chunkCount, hashes: new Array(chunkCount).fill(null), blobSizes }
   }
 

@@ -7,6 +7,7 @@ export interface Link { id: string; secret: string; password: boolean; expires: 
 
 export interface Node {
   id: string
+  /** null: shared with you (it has no folder in your tree) */
   parent: string | null
   kind: Kind
   name: string
@@ -20,8 +21,10 @@ export interface Node {
   link?: Link | null
   /** When it went to Trash. */
   trashed?: string | null
-  /** Who shared it with you (Shared with me). */
+  /** Who shared it with you (Shared with me): on the shared item itself. */
   from?: Person
+  /** Inside something shared with you: what you can do there. */
+  role?: 'view' | 'edit'
   /** Sample art for image previews: two colours. */
   art?: [string, string]
   /** Sample text for text previews. */

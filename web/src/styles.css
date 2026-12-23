@@ -291,3 +291,25 @@ select.input { appearance: none; padding-right: 30px; background: var(--bg) url(
 .versions li:last-child { border-bottom: 0; }
 .versions .grow > * { display: block; }
 .versions .muted { font-size: 12px; }
+.mi:disabled { opacity: .45; cursor: not-allowed; }
+.mi-note { padding: 6px 10px 4px; font-size: 12px; color: var(--muted); max-width: 220px; }
+.field .static { margin: 0; padding: 9px 0; font-size: 13px; color: var(--muted); }
+
+/* A shared link, opened without an account */
+.public-card { width: min(560px, 100%); display: grid; gap: 16px; }
+.public-card .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.public-card h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+.public-file { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.public-file .grow { min-width: 0; }
+.public-file p { margin: 2px 0 0; font-size: 13px; }
+.public-file .folder-ic { color: var(--folder); flex: none; }
+.public-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.public-actions .btn { display: inline-flex; align-items: center; gap: 8px; }
+.public-list { display: grid; max-height: 420px; overflow-y: auto; border-top: 1px solid var(--outline); }
+.public-list li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--outline); font-size: 14px; min-width: 0; }
+.public-list .name { text-align: left; color: var(--text); }
+.public-list .name:hover { text-decoration: underline; }
+.public-progress { display: grid; gap: 6px; font-size: 12px; }
+.public-progress .bar { display: block; height: 4px; border-radius: 2px; background: var(--outline); overflow: hidden; }
+.public-progress .bar > span { display: block; height: 100%; background: var(--accent); transition: width .2s var(--ease); }
+.public-foot { margin: 0; }

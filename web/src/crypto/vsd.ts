@@ -29,6 +29,8 @@ export const AAD = {
   shareKey: (shareId: string, keyId: string) => `vsd:v1:share-key:${shareId}:${keyId}`,
   link: (linkId: string) => `vsd:v1:link:${linkId}`,
   linkNodeKey: (linkId: string, nodeId: string) => `vsd:v1:link-node-key:${linkId}:${nodeId}`,
+  priorKey: (nodeId: string, epoch: number) => `vsd:v1:prior-key:${nodeId}:${epoch}`,
+  linkOwner: (linkId: string) => `vsd:v1:link-owner:${linkId}`,
 }
 
 export const newKey = () => random(32)
@@ -194,4 +196,30 @@ export function parseLinkUrl(url: string): { linkId: string; secret: Uint8Array 
   const secret = unb64(u.hash.slice(1))
   if (!m || secret.length !== 32) throw new Error('Not a VaultSpec Drive link')
   return { linkId: m[1], secret }
+}
+
+/** For the owner: the link's secret and key, sealed with the root folder key, so the link can be copied again and re-wrapped. */
+export interface LinkOwnerRecord { secret: Uint8Array; key: Uint8Array }
+export const sealLinkOwner = (rootKey: Uint8Array, r: LinkOwnerRecord, linkId: string) => seal(rootKey, concat(r.secret, r.key), AAD.linkOwner(linkId))
+export async function openLinkOwner(rootKey: Uint8Array, env: Envelope, linkId: string): Promise<LinkOwnerRecord> {
+  const b = await open(rootKey, env, AAD.linkOwner(linkId))
+  if (b.length !== 64) throw new DecryptionError('Bad link record')
+  return { secret: b.slice(0, 32), key: b.slice(32) }
+}
+
+// ─── New keys after removing someone ─────────────────────────────────────────
+
+/** When a node gets a new key, the old one (of epoch `epoch`) is sealed with the new one, so older versions still open. */
+export const sealPriorKey = (newKey: Uint8Array, oldKey: Uint8Array, nodeId: string, epoch: number) => seal(newKey, oldKey, AAD.priorKey(nodeId, epoch))
+export const openPriorKey = (newKey: Uint8Array, env: Envelope, nodeId: string, epoch: number) => open(newKey, env, AAD.priorKey(nodeId, epoch))
+
+/** The file key a version was written with: walk back from the current key through the sealed earlier ones. */
+export async function keyForEpoch(current: Uint8Array, currentEpoch: number, want: number, nodeId: string, prior: Map<number, Envelope>) {
+  let key = current
+  for (let e = currentEpoch - 1; e >= want; e--) {
+    const env = prior.get(e)
+    if (!env) throw new DecryptionError(`No key for epoch ${e}`)
+    key = await openPriorKey(key, env, nodeId, e)
+  }
+  return key
 }

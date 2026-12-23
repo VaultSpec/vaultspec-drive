@@ -3,6 +3,7 @@ import { App } from '../App'
 import type { SignedIn } from '../account'
 import { SampleDrive } from '../sample'
 import { LiveDrive } from './drive'
+import { PublicLink } from './PublicLink'
 import { SignIn } from './SignIn'
 import { SignUp } from './SignUp'
 
@@ -11,6 +12,12 @@ type Mode = { kind: 'loading' } | { kind: 'signin' } | { kind: 'signup' } | { ki
 const SAMPLE = 'vaultspec-drive-sample'
 
 export function Root() {
+  // A shared link opens on its own: no account, nothing from this browser's session
+  if (location.pathname.startsWith('/s/')) return <PublicLink />
+  return <App_ />
+}
+
+function App_() {
   const [mode, setMode] = useState<Mode>({ kind: 'loading' })
   const sample = useMemo(() => new SampleDrive(), [])
 

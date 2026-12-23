@@ -53,12 +53,12 @@ describe('folders', () => {
     const docs = await u.c.folder(u.rootId, u.rootKey, 'Documents')
     const tax = await u.c.folder(docs.id, docs.key, 'Taxes')
     expect((await u.c.list(u.rootId, u.rootKey)).map((n) => n.name)).toEqual(['Documents'])
-    expect((await fails(u.c.call('PATCH', `/v1/nodes/${docs.id}`, { parentId: tax.id, nodeKey: { v: 1, n: 'A'.repeat(16), c: 'A'.repeat(64) } }))).body.error).toBe('into_itself')
+    expect((await fails(u.c.call('PATCH', `/v1/nodes/${docs.id}`, { parentId: tax.id, parentEpoch: 0, nodeKey: { v: 1, n: 'A'.repeat(16), c: 'A'.repeat(64) } }))).body.error).toBe('into_itself')
 
     // Move Taxes up to the root: only its key is re-sealed, under the root's key
     const { sealNodeKey, sealMeta } = await import('../../web/src/crypto/vsd.ts')
-    await u.c.call('PATCH', `/v1/nodes/${tax.id}`, { parentId: u.rootId, nodeKey: await sealNodeKey(u.rootKey, tax.key, tax.id, u.rootId) })
-    await u.c.call('PATCH', `/v1/nodes/${tax.id}`, { meta: await sealMeta(tax.key, { v: 1, name: 'Taxes 2026', kind: 'folder' }, tax.id) })
+    await u.c.call('PATCH', `/v1/nodes/${tax.id}`, { parentId: u.rootId, parentEpoch: 0, nodeKey: await sealNodeKey(u.rootKey, tax.key, tax.id, u.rootId) })
+    await u.c.call('PATCH', `/v1/nodes/${tax.id}`, { meta: await sealMeta(tax.key, { v: 1, name: 'Taxes 2026', kind: 'folder' }, tax.id), keyEpoch: 0 })
     expect((await u.c.list(u.rootId, u.rootKey)).map((n) => n.name).sort()).toEqual(['Documents', 'Taxes 2026'])
     expect(await u.c.list(docs.id, docs.key)).toEqual([])
   })

@@ -5,7 +5,7 @@ import { signedIn } from './auth.ts'
 import { HttpError } from './errors.ts'
 import { drainGarbage, purge } from './purge.ts'
 import { lockAccount, measure } from './usage.ts'
-import { NODE_COLUMNS, NODE_FROM, type Q, chain, id, liveFolder, metaField, nodeKeyField, nodeOut, notFound, readNode, tx } from './util.ts'
+import { NODE_COLUMNS, NODE_FROM, type Q, chain, epochField, fresh, id, metaField, need, nodeKeyField, nodeOut, notFound, readNode, tx } from './util.ts'
 
 export function treeRoutes(app: FastifyInstance, deps: Deps) {
   const auth = signedIn(deps.cloud)
@@ -33,21 +33,21 @@ export function treeRoutes(app: FastifyInstance, deps: Deps) {
   })
 
   app.post('/v1/folders', { preHandler: auth }, async (request, reply) => {
-    const body = z.object({ id, parentId: id, nodeKey: nodeKeyField, meta: metaField }).strict().parse(request.body)
-    const userId = me(request)
+    const body = z.object({ id, parentId: id, parentEpoch: epochField, nodeKey: nodeKeyField, meta: metaField }).strict().parse(request.body)
     const node = await tx(deps.db, async (q) => {
-      await liveFolder(q, userId, body.parentId)
-      await insertNode(q, { id: body.id, userId, parentId: body.parentId, kind: 'folder', nodeKey: body.nodeKey, meta: body.meta })
+      const parent = await openFolder(q, request.account!, body.parentId)
+      await fresh(q, body.parentId, body.parentEpoch)
+      await insertNode(q, { id: body.id, userId: parent.ownerId, parentId: body.parentId, kind: 'folder', nodeKey: body.nodeKey, meta: body.meta })
       return readNode(q, body.id)
     })
     return reply.code(201).send({ node })
   })
 
-  // What's in a folder (not in Trash). Things inside a folder that's in Trash are listed when you open it from Trash.
+  // What's in a folder (not in Trash): your own, or one shared with you.
   app.get('/v1/folders/:id/children', { preHandler: auth }, async (request) => {
     const { id: folderId } = z.object({ id }).parse(request.params)
-    const c = await chain(deps.db, me(request), folderId)
-    if (!c.length || c[0].kind !== 'folder') throw notFound()
+    const a = await need(deps.db, request.account!, folderId, 'view')
+    if (a.chain[0].kind !== 'folder') throw notFound()
     const { rows } = await deps.db.query(
       `SELECT ${NODE_COLUMNS} FROM ${NODE_FROM} WHERE n.parent_id = $1 AND n.purged_at IS NULL AND n.trashed_at IS NULL ORDER BY n.created_at`, [folderId])
     return { nodes: rows.map(nodeOut) }
@@ -55,31 +55,35 @@ export function treeRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/v1/nodes/:id', { preHandler: auth }, async (request) => {
     const { id: nodeId } = z.object({ id }).parse(request.params)
-    const c = await chain(deps.db, me(request), nodeId)
-    if (!c.length) throw notFound()
-    return { node: await readNode(deps.db, nodeId), inTrash: c.some((n) => n.trashed_at) }
+    const a = await need(deps.db, request.account!, nodeId, 'view')
+    return { node: await readNode(deps.db, nodeId), inTrash: a.chain.some((n) => n.trashed_at), role: a.role }
   })
 
   // Rename (new sealed metadata) and/or move (new parent, node key re-sealed under it). Moving something out of
   // Trash into a folder that isn't in Trash also takes it out of Trash.
   app.patch('/v1/nodes/:id', { preHandler: auth }, async (request) => {
     const { id: nodeId } = z.object({ id }).parse(request.params)
-    const body = z.object({ meta: metaField.optional(), parentId: id.optional(), nodeKey: nodeKeyField.optional() }).strict()
-      .refine((b) => (b.parentId === undefined) === (b.nodeKey === undefined), 'parentId and nodeKey go together')
+    // keyEpoch: which of the node's keys sealed the new name. parentEpoch: which of the new parent's keys sealed the node key.
+    const body = z.object({ meta: metaField.optional(), keyEpoch: epochField.optional(), parentId: id.optional(), parentEpoch: epochField.optional(), nodeKey: nodeKeyField.optional() }).strict()
+      .refine((b) => (b.parentId === undefined) === (b.nodeKey === undefined) && (b.parentId === undefined) === (b.parentEpoch === undefined), 'parentId, parentEpoch and nodeKey go together')
+      .refine((b) => (b.meta === undefined) === (b.keyEpoch === undefined), 'meta and keyEpoch go together')
       .refine((b) => b.meta || b.parentId, 'nothing to change')
       .parse(request.body)
-    const userId = me(request)
     return tx(deps.db, async (q) => {
-      const c = await chain(q, userId, nodeId)
-      if (!c.length) throw notFound()
-      if (c[0].parent_id === null) throw new HttpError(400, 'root', "Your top folder can't be renamed or moved.")
+      const a = await need(q, request.account!, nodeId, 'edit')
+      if (a.chain[0].parent_id === null) throw new HttpError(400, 'root', "Your top folder can't be renamed or moved.")
+      // People it's shared with can rename what's inside; the shared item itself, and moving, stay with the owner
+      if (a.role !== 'owner' && (body.parentId || a.share!.nodeId === nodeId)) throw new HttpError(403, 'owner_only', 'Only the owner can do that.')
       if (body.parentId) {
-        const target = await liveFolder(q, userId, body.parentId)
-        if (target.some((n) => n.id === nodeId)) throw new HttpError(400, 'into_itself', "A folder can't go inside itself.")
+        const target = await openFolder(q, request.account!, body.parentId)
+        if (target.role !== 'owner') throw new HttpError(403, 'owner_only', 'Only the owner can do that.')
+        if (target.chain.some((n) => n.id === nodeId)) throw new HttpError(400, 'into_itself', "A folder can't go inside itself.")
+        await fresh(q, body.parentId, body.parentEpoch!)
         await q.query(
           `UPDATE nodes SET parent_id = $2, node_key = $3, trashed_at = NULL, seq = nextval('node_seq'), updated_at = now() WHERE id = $1`,
           [nodeId, body.parentId, body.nodeKey])
       }
+      if (body.meta) await fresh(q, nodeId, body.keyEpoch!)
       if (body.meta) await q.query(`UPDATE nodes SET meta = $2, seq = nextval('node_seq'), updated_at = now() WHERE id = $1`, [nodeId, body.meta])
       return { node: await readNode(q, nodeId) }
     })
@@ -168,4 +172,12 @@ export async function insertNode(q: Q, n: { id: string; userId: string; parentId
     'INSERT INTO nodes (id, user_id, parent_id, kind, node_key, meta, current_revision) VALUES ($1, $2, $3, $4, $5, $6, $7)',
     [n.id, n.userId, n.parentId, n.kind, n.nodeKey, n.meta, n.currentRevision ?? null],
   )
+}
+
+/** A folder new things can go into: one you can change, not in Trash. */
+export async function openFolder(q: Q, account: Parameters<typeof need>[1], folderId: string) {
+  const a = await need(q, account, folderId, 'edit', "That folder doesn't exist.")
+  if (a.chain[0].kind !== 'folder') throw new HttpError(400, 'not_a_folder', "That's a file, not a folder.")
+  if (a.chain.some((n) => n.trashed_at)) throw new HttpError(409, 'in_trash', 'That folder is in Trash.')
+  return a
 }

@@ -1,7 +1,8 @@
 // The sample files: everything happens in this tab. Uploads really are encrypted with the Drive format, then kept in
 // memory; nothing is sent anywhere.
-import type { Backend, Usage } from './backend'
-import { CHUNK_SIZE, contentKey, encryptChunk, newKey } from './crypto/vsd'
+import type { Backend, LinkOptions, Sharer, Usage } from './backend'
+import { CHUNK_SIZE, contentKey, encryptChunk, newKey, newLinkSecret } from './crypto/vsd'
+import { b64 } from './crypto/vsp'
 import { FREE_BYTES, MAIL_BYTES, ME, ROOT, SAMPLE, type Node } from './data'
 
 export class SampleDrive implements Backend {
@@ -46,8 +47,31 @@ export class SampleDrive implements Backend {
   }
   async emptyTrash() { await this.erase(this.list.filter((n) => n.trashed).map((n) => n.id)) }
   async star(id: string, on: boolean) { this.patch([id], () => ({ starred: on })) }
-  /** The sample share sheet's changes (sharing for real comes with D3). */
-  annotate(id: string, p: Partial<Node>) { this.patch([id], () => p) }
+  /** Sharing in the sample: changes the sample files only. Addresses outside the sample directory "don't exist". */
+  readonly sharing: Sharer = {
+    shareWith: async (id, address, role) => {
+      if (!DIRECTORY.includes(address)) throw new Error(`${address} doesn’t exist.`)
+      const n = this.find(id)
+      this.patch([id], () => ({ shares: [...(n.shares ?? []), { person: { name: address.split('@')[0], email: address }, role }] }))
+    },
+    setRole: async (id, address, role) => { this.patch([id], (n) => ({ shares: n.shares?.map((s) => (s.person.email === address ? { ...s, role } : s)) })) },
+    unshare: async (id, address) => { await pause(); this.patch([id], (n) => ({ shares: n.shares?.filter((s) => s.person.email !== address) })) },
+    makeLink: async (id, o: LinkOptions) => {
+      const secret = b64(newLinkSecret()), linkId = crypto.randomUUID()
+      this.patch([id], () => ({ link: { id: linkId, secret, password: !!o.password, expires: o.expiresAt ?? null, downloads: o.maxDownloads ?? null, opened: 0 } }))
+      return this.url(id)
+    },
+    linkUrl: async (id) => this.url(id),
+    updateLink: async (id, o) => {
+      this.patch([id], (n) => ({ link: n.link && { ...n.link, ...(o.expiresAt !== undefined ? { expires: o.expiresAt } : {}), ...(o.maxDownloads !== undefined ? { downloads: o.maxDownloads } : {}) } }))
+    },
+    removeLink: async (id) => { this.patch([id], () => ({ link: null })) },
+  }
+  private find(id: string) { const n = this.list.find((x) => x.id === id); if (!n) throw new Error('Not found'); return n }
+  private url(id: string) {
+    const l = this.find(id).link!
+    return `https://drive.vaultspec.me/s/${l.id}#${l.secret}`
+  }
 
   async upload(file: File, parent: string, progress: (bytes: number) => void, signal?: AbortSignal) {
     if (file.size > this.free()) throw new Error('Not enough storage for this file.')
@@ -75,5 +99,8 @@ export class SampleDrive implements Backend {
   }
   async thumbnail() { return null }
 }
+
+const DIRECTORY = ['ravi@vaultspec.me', 'meera@vaultspecmail.com', 'kabir@vaultspecmail.com', 'priya@vaultspecmail.com', 'dev@vaultspec.me']
+const pause = () => new Promise((r) => setTimeout(r, 400))
 
 export { ROOT }

@@ -5,6 +5,7 @@ import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import { HttpError } from './errors.ts'
 import { fileRoutes } from './files.ts'
+import { sharingRoutes } from './sharing.ts'
 import { internalRoutes } from './internal.ts'
 import type { Storage } from './storage.ts'
 import { treeRoutes } from './tree.ts'
@@ -37,6 +38,7 @@ export function buildApp(deps: Deps) {
 
   treeRoutes(app, deps)
   fileRoutes(app, deps)
+  sharingRoutes(app, deps)
   internalRoutes(app, deps)
   return app
 }

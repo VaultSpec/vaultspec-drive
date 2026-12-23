@@ -19,8 +19,8 @@ export function Sidebar({ view, go, used, mail, total, theme, setTheme, onNew, c
     [{ kind: 'links' }, 'Shared by me', <Link2 size={17} />],
     [{ kind: 'trash' }, 'Trash', <Trash2 size={17} />],
   ]
-  // Starred and sharing come later for your real drive (sharing is D3)
-  const items = places.filter(([v]) => !live || !['starred', 'shared', 'links'].includes(v.kind))
+  // Starring isn't kept for your real drive yet
+  const items = places.filter(([v]) => !live || v.kind !== 'starred')
   const all = used + mail
   const pct = Math.min(100, (all / total) * 100)
   const level = pct >= 100 ? 'full' : pct >= 80 ? 'warn' : ''

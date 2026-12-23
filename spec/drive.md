@@ -1,6 +1,6 @@
 # VaultSpec Drive format, version 1
 
-Status: draft for D0 review. Reference code: `web/src/crypto/vsd.ts`. Vectors: `spec/vsd-vectors.json` (made by
+Status: D0 approved; sharing details added in D3. Reference code: `web/src/crypto/vsd.ts`. Vectors: `spec/vsd-vectors.json` (made by
 `web/scripts/vectors.ts`; every port must open them).
 
 Drive uses only the VaultSpec protocol primitives that Pass and Mail already use (`vsp.ts`):
@@ -63,8 +63,20 @@ and wraps the shared node's key with X-Wing:
 HKDF(shared secret, label), label `vsd:v1:share-key:<shareId>:<keyId>`.
 
 The recipient opens it with their address private key (sealed under their Mail key) and then reads the shared
-subtree with the ordinary node keys below it. Removing someone stops the server handing them anything new; files
-changed after that get a new file key, so revisions written later can't be opened with what they kept.
+subtree with the ordinary node keys below it. `keyId` is the id of the recipient's address key in the Mail directory.
+
+- **Roles:** view, or edit (also add files, folders and versions inside, and rename what's inside). Only the owner
+  shares, moves, trashes or deletes. What editors add counts towards the owner's storage, and each version is signed
+  by whoever wrote it.
+- **Removing someone** stops the server handing them anything at once, and marks the shared node as needing new
+  keys. The owner's device then gives every node in that subtree a new key (re-sealing each node key under its new
+  parent key and each name under its new key), re-wraps the subtree's other shares and links to the new keys, and
+  the server swaps all of it in one step. Uploads in progress inside the subtree are cancelled. Anything written
+  afterwards can't be opened with the keys the removed person kept.
+- **Key epochs:** a node's key has an epoch, starting at 0 and going up by one each time it's replaced. A version
+  records the epoch of the file key it was written with. When a file key is replaced, the old one is sealed with the
+  new one, label `vsd:v1:prior-key:<nodeId>:<epoch>` (the epoch of the old key), so older versions still open for
+  anyone with the current key.
 
 ## Public links
 
@@ -74,7 +86,12 @@ changed after that get a new file key, so revisions written later can't be opene
   Argon2id: password NFKC-normalised, 16-byte random salt stored with the link, t = 3, m = 64 MiB, p = 1, 32 bytes.
 - The shared node's key is sealed with the link key, label `vsd:v1:link-node-key:<linkId>:<nodeId>`.
 - Expiry and download limits are kept by the server, which can refuse to hand out the sealed key; they don't depend
-  on the visitor's browser.
+  on the visitor's browser. Opening a file through a link counts one download; the chunk URLs need a short-lived
+  grant that comes with that count, so they can't be fetched around it.
+- So the owner can copy the link again and re-wrap it after new keys, the device keeps `{ secret, key }` (the link
+  key) sealed with the owner's root folder key, label `vsd:v1:link-owner:<linkId>`. The password itself is never kept.
+- A link opens only the current version of each file. Visitors have no account to look up authors' keys with, so
+  they rely on the link key: only someone holding it (or the owner) could have sealed what they open.
 
 ## Storage accounting
 
@@ -84,4 +101,5 @@ including old revisions and trash, and adds the account's Mail storage to the sa
 ## Open for review
 
 - 4 MiB chunks: a balance between request count and memory; phones may upload one chunk at a time.
-- Whether removing someone from a share should also re-encrypt existing files (costly) or only new revisions (this draft).
+- Removing someone gives the subtree new keys straight away (D3) rather than only when files next change; existing
+  content isn't re-encrypted, since the removed person may already have downloaded it.
