@@ -39,9 +39,20 @@ export class AccountError extends Error {
   }
 }
 
+/** A sign-in waiting for the user's phone: VaultSpec Authenticator shows three numbers and they tap [number]. */
+export interface PhoneApproval {
+  requestId: string;
+  number: number;
+  expiresAt: string;
+  /** Whether the phone has approved. Throws once it was denied or expired. */
+  approved: () => Promise<boolean>;
+  /** Once approved, finishes the sign-in: pass it to [complete]. */
+  code: string;
+}
+
 export type SignInResult =
   | ({ status: "signed_in" } & SignedIn)
-  | { status: "two_factor_required"; methods: string[]; complete: (code: string) => Promise<SignedIn> }
+  | { status: "two_factor_required"; methods: string[]; askPhone: () => Promise<PhoneApproval | null>; complete: (code: string) => Promise<SignedIn> }
   /** Wrong name or password. [legacy] is true when the name is an outside email: try the version 1 sign-in. */
   | { status: "failed"; legacy: boolean };
 
@@ -51,7 +62,7 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /** Solves the sign-up proof of work; pass one that runs in a Web Worker to keep the page responsive. */
   solve?: (challenge: string, bits: number) => Promise<string>;
-  app?: "authenticator" | "pass" | "mail" | "web";
+  app?: "authenticator" | "pass" | "mail" | "drive" | "web";
   device?: "web" | "ios" | "mac" | "android" | "windows" | "linux";
 }
 
@@ -157,10 +168,33 @@ export class AccountClient {
       return {
         status: "two_factor_required",
         methods: res.methods ?? ["totp", "recovery_code"],
+        askPhone: () => this.askPhone(loginId),
         complete: async (code) => finish(await this.call("POST", "/v2/login/two-factor", { loginId, code })),
       };
     }
     return { status: "signed_in", ...finish(res as Session & { account: Account }) };
+  }
+
+  /**
+   * Asks VaultSpec Authenticator on the user's phone to approve, in place of a code. Null when no phone is set up for
+   * it (or this Cloud doesn't have it). Calling it again sends a new request.
+   */
+  private async askPhone(loginId: string): Promise<PhoneApproval | null> {
+    let r: { status: string; requestId: string; number: number; pollToken: string; expiresAt: string; expiresIn?: number };
+    try {
+      r = await this.call("POST", "/v2/login/approval", { loginId });
+    } catch (err) {
+      if (err instanceof AccountError && err.status === 404) return null;
+      throw err;
+    }
+    if (r.status !== "approval_pending") return null;
+    return {
+      requestId: r.requestId, number: r.number, code: r.pollToken,
+      // Counted from now, so a wrong clock here doesn't matter
+      expiresAt: r.expiresIn ? new Date(Date.now() + r.expiresIn * 1000).toISOString() : r.expiresAt,
+      approved: async () => (await this.call<{ status: string }>("POST", "/v2/login/approval/check",
+        { loginId, requestId: r.requestId, pollToken: r.pollToken })).status === "approved",
+    };
   }
 
   // ----- version 1 accounts (§9): the old sign-in, then the upgrade

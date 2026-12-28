@@ -2,7 +2,7 @@
 import { AccountClient, type Session } from '../account'
 
 /** Behind the dev server's proxy locally; same-origin paths in production too. Cloud has no "drive" app name yet. */
-export const accounts = new AccountClient({ baseUrl: '/cloud', app: 'web', device: 'web' })
+export const accounts = new AccountClient({ baseUrl: '/cloud', app: 'drive', device: 'web' })
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body: Record<string, unknown> = {}) { super(message) }
